@@ -1,7 +1,8 @@
 // Voice and video connection: gateway voice state + one RTCPeerConnection to the SFU.
 import { store } from '../store.svelte';
+import { sounds } from '../sounds.svelte';
 import { ui } from '../ui.svelte';
-import type { Id } from '../types';
+import { KIND, type Id } from '../types';
 import { audioContext, outputNode, dbOf, mic } from './audio.svelte';
 import { voiceSettings, type StreamPreset } from './settings.svelte';
 import { simulcast, tuneSender, preferCodecs, PRESETS, editSection, opusFmtp, type Layer } from './video';
@@ -94,7 +95,7 @@ class VoiceEngine {
 		addEventListener('keyup', this.keyup, true);
 		addEventListener('mousedown', this.mousedown, true);
 		addEventListener('mouseup', this.mouseup, true);
-		addEventListener('blur', () => mic.setPtt(false));
+		addEventListener('blur', () => this.ptt(false));
 	}
 
 	get connectedChannel() {
@@ -131,6 +132,8 @@ class VoiceEngine {
 
 	leave() {
 		if (!this.channelId) return;
+		const kind = this.connectedChannel?.kind;
+		void sounds.play(kind === KIND.DM || kind === KIND.GROUP_DM ? 'call_end' : 'leave');
 		store.gateway?.send('voice_state_update', { channel_id: null });
 		this.drop();
 	}
@@ -140,8 +143,10 @@ class VoiceEngine {
 			// Unmuting while deafened undeafens too.
 			this.selfDeaf = false;
 			this.selfMute = false;
+			void sounds.play('undeafen');
 		} else {
 			this.selfMute = !this.selfMute;
+			void sounds.play(this.selfMute ? 'mute' : 'unmute');
 		}
 		this.applyFlags();
 	}
@@ -149,6 +154,7 @@ class VoiceEngine {
 	toggleDeaf() {
 		this.selfDeaf = !this.selfDeaf;
 		this.selfMute = this.selfDeaf;
+		void sounds.play(this.selfDeaf ? 'deafen' : 'undeafen');
 		this.applyFlags();
 	}
 
@@ -249,6 +255,7 @@ class VoiceEngine {
 		await this.txScreen?.sender.replaceTrack(video);
 		if (this.txScreen) await tuneSender(this.txScreen.sender, 'screen', preset);
 		await this.txScreenAudio?.sender.replaceTrack(s.getAudioTracks()[0] ?? null);
+		void sounds.play('stream_start');
 		this.sendState();
 	}
 
@@ -259,7 +266,10 @@ class VoiceEngine {
 		this.streamOn = false;
 		void this.txScreen?.sender.replaceTrack(null).catch(() => {});
 		void this.txScreenAudio?.sender.replaceTrack(null).catch(() => {});
-		if (was && announce && this.channelId) this.sendState();
+		if (was && announce && this.channelId) {
+			void sounds.play('stream_end');
+			this.sendState();
+		}
 	}
 
 	/** Ask the SFU for the layer that suits how large `userId`'s video is drawn. */
@@ -454,6 +464,7 @@ class VoiceEngine {
 		if (s === 'connected') {
 			if (this.disconnectTimer) clearTimeout(this.disconnectTimer);
 			this.disconnectTimer = null;
+			if (this.status === 'connecting') void sounds.play('join');
 			this.status = 'connected';
 			this.attempt = 0;
 			this.startTimers();
@@ -471,6 +482,7 @@ class VoiceEngine {
 	/** Tear down media and ask for fresh credentials, with backoff. */
 	private reconnect() {
 		if (!this.channelId || this.retryTimer) return;
+		if (this.status === 'connected') void sounds.play('disconnected');
 		this.closeMedia();
 		this.status = 'reconnecting';
 		const delay = Math.min(10_000, 500 * 2 ** this.attempt) * (0.75 + Math.random() * 0.5);
@@ -607,21 +619,28 @@ class VoiceEngine {
 		const el = e.target as HTMLElement | null;
 		const typing = el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
 		if (typing && e.key.length === 1) return;
-		mic.setPtt(true);
+		this.ptt(true);
 	};
 	private keyup = (e: KeyboardEvent) => {
-		if (this.pttMatches(e.code)) mic.setPtt(false);
+		if (this.pttMatches(e.code)) this.ptt(false);
 	};
 	private mousedown = (e: MouseEvent) => {
-		if (e.button >= 3 && this.pttMatches(`Mouse${e.button + 1}`)) mic.setPtt(true);
+		if (e.button >= 3 && this.pttMatches(`Mouse${e.button + 1}`)) this.ptt(true);
 	};
 	private mouseup = (e: MouseEvent) => {
-		if (e.button >= 3 && this.pttMatches(`Mouse${e.button + 1}`)) mic.setPtt(false);
+		if (e.button >= 3 && this.pttMatches(`Mouse${e.button + 1}`)) this.ptt(false);
 	};
+
+	private ptt(held: boolean) {
+		if (held === mic.pttHeld) return;
+		// No click while muted: nothing is being sent either way.
+		if (!this.selfMute && !this.selfDeaf) void sounds.play(held ? 'ptt_on' : 'ptt_off');
+		mic.setPtt(held);
+	}
 
 	/** For the desktop app's global hotkey. */
 	setPtt(held: boolean) {
-		if (voiceSettings.s.mode === 'ptt' && this.channelId) mic.setPtt(held);
+		if (voiceSettings.s.mode === 'ptt' && this.channelId) this.ptt(held);
 	}
 }
 

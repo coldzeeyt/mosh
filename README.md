@@ -10,7 +10,7 @@ docs/     Design notes (schema, gateway events)
 deploy/   Deploy configs
 sfu/      Rust media server (str0m SFU)
 desktop/  Tauri desktop app            (Phase 3+)
-sounds/   Sound generator              (Phase 4)
+sounds/   Sound generator (output in web/static/sounds)
 ```
 
 Run it: `docker compose up --build`, then open http://localhost:8080.
@@ -34,4 +34,23 @@ MOSH_URL=http://localhost:8080 node e2e/voice-call.cjs
 # Two-browser video: camera arrives, simulcast layers switch, Go Live (VP9/AV1),
 # two streams at once, LIVE badges, phone width, video in a DM call.
 MOSH_URL=http://localhost:8080 node e2e/video-call.cjs
+
+# Two-browser sounds: each event plays the right sound through Web Audio,
+# switched-off sounds and Do Not Disturb stay quiet, rings loop and stop.
+MOSH_URL=http://localhost:8080 node e2e/sounds.cjs
 ```
+
+## Sounds
+
+Every UI sound is synthesized by `sounds/generate.py` (numpy + ffmpeg); nothing
+is sampled. Edit a sound's function there and run:
+
+```sh
+python3 sounds/generate.py              # all sounds
+python3 sounds/generate.py --only mute  # one sound
+python3 sounds/generate.py --wav /tmp/w # also keep WAVs to listen to
+```
+
+It writes `.ogg` and `.m4a` (for Safari versions without Ogg) to
+`web/static/sounds/`, all matched to -20 LUFS, and their measured levels to
+`sounds/levels.json`.

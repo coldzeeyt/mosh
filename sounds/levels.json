@@ -1,0 +1,92 @@
+{
+  "message": {
+    "seconds": 0.553,
+    "lufs": -20.0,
+    "peak_db": -10.1
+  },
+  "mention": {
+    "seconds": 0.792,
+    "lufs": -20.0,
+    "peak_db": -11.6
+  },
+  "join": {
+    "seconds": 0.908,
+    "lufs": -20.0,
+    "peak_db": -10.2
+  },
+  "leave": {
+    "seconds": 0.898,
+    "lufs": -20.0,
+    "peak_db": -10.1
+  },
+  "user_join": {
+    "seconds": 0.628,
+    "lufs": -20.0,
+    "peak_db": -9.8
+  },
+  "user_leave": {
+    "seconds": 0.626,
+    "lufs": -20.0,
+    "peak_db": -9.2
+  },
+  "mute": {
+    "seconds": 0.272,
+    "lufs": -20.0,
+    "peak_db": -3.2
+  },
+  "unmute": {
+    "seconds": 0.276,
+    "lufs": -20.0,
+    "peak_db": -3.0
+  },
+  "deafen": {
+    "seconds": 0.418,
+    "lufs": -20.0,
+    "peak_db": -7.5
+  },
+  "undeafen": {
+    "seconds": 0.409,
+    "lufs": -20.0,
+    "peak_db": -7.2
+  },
+  "ring_in": {
+    "seconds": 2.4,
+    "lufs": -20.0,
+    "peak_db": -10.9
+  },
+  "ring_out": {
+    "seconds": 3.0,
+    "lufs": -20.0,
+    "peak_db": -9.7
+  },
+  "call_end": {
+    "seconds": 0.821,
+    "lufs": -20.0,
+    "peak_db": -11.6
+  },
+  "stream_start": {
+    "seconds": 0.872,
+    "lufs": -20.0,
+    "peak_db": -9.9
+  },
+  "stream_end": {
+    "seconds": 0.865,
+    "lufs": -20.0,
+    "peak_db": -9.8
+  },
+  "ptt_on": {
+    "seconds": 0.221,
+    "lufs": -20.0,
+    "peak_db": -2.0
+  },
+  "ptt_off": {
+    "seconds": 0.228,
+    "lufs": -20.0,
+    "peak_db": -2.6
+  },
+  "disconnected": {
+    "seconds": 0.898,
+    "lufs": -20.0,
+    "peak_db": -9.4
+  }
+}

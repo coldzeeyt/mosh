@@ -17,6 +17,7 @@
 	import VoiceView from '#lib/components/VoiceView.svelte';
 	import IncomingCall from '#lib/components/IncomingCall.svelte';
 	import { voice } from '#lib/voice/engine.svelte.js';
+	import { startSoundCues } from '#lib/soundCues.svelte.js';
 
 	let serverId = $derived(page.params.server ?? '@me');
 	let channelId = $derived(page.params.channel ?? null);
@@ -26,6 +27,7 @@
 	onMount(() => {
 		if (!getToken()) goto('/login', { replaceState: true });
 		voice.start();
+		startSoundCues();
 	});
 
 	// Logged out elsewhere (bad token).

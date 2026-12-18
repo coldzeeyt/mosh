@@ -5,6 +5,7 @@
 	import { voice } from '#lib/voice/engine.svelte.js';
 	import { KIND } from '#lib/types.js';
 	import Avatar from './Avatar.svelte';
+	import { sounds } from '#lib/sounds.svelte.js';
 
 	// The newest call that is ringing for us and that we aren't already in.
 	let incoming = $derived(
@@ -15,6 +16,14 @@
 		if (!channel) return undefined;
 		const inside = store.voiceIn(channel.id).map((v) => v.user_id);
 		return (channel.recipients ?? []).find((u) => inside.includes(u.id) && u.id !== store.me?.id) ?? (channel.recipients ?? []).find((u) => u.id !== store.me?.id);
+	});
+
+	// Ring for as long as the card is up. Do Not Disturb keeps the card but not the sound.
+	let ringId = $derived(incoming && store.me && store.presence(store.me.id) !== 'dnd' ? incoming.channel_id : null);
+	$effect(() => {
+		if (!ringId) return;
+		const ring = sounds.loop('ring_in');
+		return () => ring.stop();
 	});
 
 	async function accept() {

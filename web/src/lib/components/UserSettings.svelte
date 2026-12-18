@@ -6,6 +6,7 @@
 	import SettingsShell from './SettingsShell.svelte';
 	import Avatar from './Avatar.svelte';
 	import VoiceSettings from './VoiceSettings.svelte';
+	import SoundSettings from './SoundSettings.svelte';
 	import { voice } from '#lib/voice/engine.svelte.js';
 
 	let tab = $state((ui.dialog?.kind === 'user-settings' && ui.dialog.tab) || 'profile');
@@ -57,6 +58,7 @@
 	tabs={[
 		{ id: 'profile', label: 'Profile' },
 		{ id: 'voice', label: 'Voice & video' },
+		{ id: 'sounds', label: 'Sounds' },
 		{ id: 'appearance', label: 'Appearance' },
 		{ id: 'logout', label: 'Log out', danger: true }
 	]}
@@ -95,6 +97,8 @@
 		</form>
 	{:else if tab === 'voice'}
 		<VoiceSettings />
+	{:else if tab === 'sounds'}
+		<SoundSettings />
 	{:else if tab === 'appearance'}
 		<h2>Appearance</h2>
 		<div class="themes" role="radiogroup" aria-label="Theme">
