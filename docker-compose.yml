@@ -1,5 +1,8 @@
 # Everything Mosh needs, locally: docker compose up --build
 # Then open http://localhost:8080
+# Voice works from this computer out of the box: media goes through coturn on localhost.
+# For phones/other PCs on your network, set MOSH_PUBLIC_IP to this machine's LAN IP and
+# open http://<that IP>:8080 there, e.g.  MOSH_PUBLIC_IP=192.168.1.20 docker compose up --build
 services:
   db:
     image: postgres:16
@@ -48,8 +51,42 @@ services:
       S3_REGION: us-east-1
       S3_ACCESS_KEY_ID: mosh
       S3_SECRET_ACCESS_KEY: moshmoshmosh
+      # Browsers connect to the SFU directly; the API reaches it inside the network.
+      SFU_URL: ws://${MOSH_PUBLIC_IP:-localhost}:8081/ws
+      SFU_ADMIN_URL: http://sfu:8081
+      SFU_SECRET: local-sfu-secret-change-me
+      TURN_URLS: turn:${MOSH_PUBLIC_IP:-127.0.0.1}:3478?transport=udp,turn:${MOSH_PUBLIC_IP:-127.0.0.1}:3478?transport=tcp
+      TURN_SECRET: local-turn-secret-change-me
     ports:
       - "8080:8080"
+
+  sfu:
+    build:
+      context: .
+      dockerfile: sfu/Dockerfile
+    environment:
+      SFU_SECRET: local-sfu-secret-change-me
+      # Empty: advertise the container's own address (reached through coturn).
+      SFU_PUBLIC_IP: ${MOSH_PUBLIC_IP:-}
+    ports:
+      - "8081:8081"
+      - "50000:50000/udp"
+
+  coturn:
+    image: coturn/coturn:4.6
+    volumes:
+      - ./deploy/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --static-auth-secret=local-turn-secret-change-me
+      # Locally the SFU lives on a private Docker/LAN address; allow relaying to it.
+      - --allowed-peer-ip=10.0.0.0-10.255.255.255
+      - --allowed-peer-ip=172.16.0.0-172.31.255.255
+      - --allowed-peer-ip=192.168.0.0-192.168.255.255
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
 
 volumes:
   pgdata:

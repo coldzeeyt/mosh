@@ -1,0 +1,41 @@
+# SFU + coturn + Caddy (HTTPS) on one VPS. See DEPLOY.md.
+# Copy deploy/vps/.env.example to deploy/vps/.env and fill it in, then from the repo root:
+#   docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --build
+services:
+  sfu:
+    build:
+      context: ../..
+      dockerfile: sfu/Dockerfile
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      SFU_SECRET: ${SFU_SECRET:?set SFU_SECRET}
+      SFU_PUBLIC_IP: ${PUBLIC_IP:?set PUBLIC_IP}
+      PORT: "8081"
+      SFU_UDP_PORT: "50000"
+
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ../coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET}
+      - --external-ip=${PUBLIC_IP}
+      # Relay from the public address so the SFU (same host) sees a permitted peer.
+      - --relay-ip=${PUBLIC_IP}
+      - --realm=${SFU_DOMAIN:?set SFU_DOMAIN}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    network_mode: host
+    command: caddy reverse-proxy --from ${SFU_DOMAIN} --to 127.0.0.1:8081
+    volumes:
+      - caddy:/data
+
+volumes:
+  caddy:

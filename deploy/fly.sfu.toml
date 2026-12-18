@@ -1,0 +1,36 @@
+# Mosh SFU on Fly.io. From the repo root:
+#   fly launch --no-deploy --copy-config -c deploy/fly.sfu.toml --name <your-app>
+#   fly ips allocate-v4 -c deploy/fly.sfu.toml          (dedicated IPv4, needed for UDP)
+#   fly secrets set -c deploy/fly.sfu.toml SFU_SECRET=... SFU_PUBLIC_IP=<that IPv4>
+#   fly deploy -c deploy/fly.sfu.toml
+app = "mosh-sfu"
+primary_region = "ams"
+
+[build]
+  dockerfile = "../sfu/Dockerfile"
+
+[env]
+  PORT = "8081"
+  SFU_UDP_PORT = "50000"
+  # Fly delivers UDP only to sockets bound to this address.
+  SFU_UDP_BIND = "fly-global-services"
+  RUST_LOG = "info"
+
+# Signaling (wss) through Fly's TLS edge.
+[http_service]
+  internal_port = 8081
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+# Media. Fly requires the same port inside and outside for UDP.
+[[services]]
+  protocol = "udp"
+  internal_port = 50000
+  [[services.ports]]
+    port = 50000
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

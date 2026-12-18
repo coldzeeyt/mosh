@@ -8,7 +8,7 @@ web/      Web client (SvelteKit, static SPA)
 e2e/      Browser tests (Playwright)
 docs/     Design notes (schema, gateway events)
 deploy/   Deploy configs
-sfu/      Rust media server            (Phase 2)
+sfu/      Rust media server (str0m SFU)
 desktop/  Tauri desktop app            (Phase 3+)
 sounds/   Sound generator              (Phase 4)
 ```
@@ -25,4 +25,9 @@ TEST_DATABASE_URL=postgres://postgres@localhost/mosh_test cargo test -p mosh-ser
 
 # Two-browser chat flow against a running server
 MOSH_URL=http://localhost:8080 node e2e/chat-flow.cjs
+
+# Two-browser voice: join, audio both ways, mute, leave, DM call ring/accept.
+# Needs the API and SFU running. Optional: FORCE_RELAY=1 (media only through TURN),
+# SFU_RESTART_CMD="<command that restarts the SFU>" (checks automatic reconnect).
+MOSH_URL=http://localhost:8080 node e2e/voice-call.cjs
 ```

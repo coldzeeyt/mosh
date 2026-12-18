@@ -5,7 +5,7 @@ Mosh has two halves with different network needs:
 | Part | Needs | Where |
 |---|---|---|
 | API + gateway + web client (one container), Postgres, file storage | HTTP/WebSocket (TCP) | Railway |
-| SFU media server + TURN (coturn) | UDP ports | Fly.io or a small VPS (Phase 2) |
+| SFU media server + TURN (coturn) | UDP ports | A small VPS, or Fly.io |
 
 Railway only exposes HTTP and TCP, not UDP. WebRTC audio and video travel over
 UDP, so the media pieces live elsewhere. Text chat (Phase 1) runs entirely on
@@ -18,8 +18,10 @@ docker compose up --build
 ```
 
 Open http://localhost:8080. This runs Postgres, MinIO (S3-compatible file
-storage, console on http://localhost:9001, login `mosh` / `moshmoshmosh`) and
-the Mosh container.
+storage, console on http://localhost:9001, login `mosh` / `moshmoshmosh`), the
+Mosh container, the media server and coturn. Voice works from the same computer
+straight away; for other devices on your network see the note at the top of
+`docker-compose.yml`.
 
 ### Without Docker (for development)
 
@@ -59,8 +61,96 @@ cd web && npm install && npm run dev   # UI on :5173, proxies /api and /gateway 
 
 Health check: `GET /api/health`. Migrations run automatically on boot.
 
-## Media server and TURN (Phase 2)
+## Voice: media server (SFU) and TURN
 
-The SFU and coturn deploy to Fly.io (UDP supported) or a VPS. Their configs
-(`deploy/fly.sfu.toml`, `deploy/coturn/turnserver.conf`) and step-by-step setup
-arrive with Phase 2 and will be added to this file.
+Railway can't carry WebRTC media (no UDP), so voice needs a second, small
+machine with a public IP. The API on Railway hands browsers a short-lived
+token for that machine; the media goes straight between the browser and it.
+
+You need two long random secrets. Make them once and keep them:
+
+```sh
+openssl rand -hex 32   # SFU_SECRET
+openssl rand -hex 32   # TURN_SECRET
+```
+
+### Option A (recommended): one VPS running the SFU, coturn and HTTPS
+
+Any VPS with a public IPv4 on its network interface works: Hetzner CX22
+(about €4/month) or a DigitalOcean $6 droplet. Ubuntu 24.04.
+
+1. **Create the server** and note its IPv4, e.g. `203.0.113.10`.
+2. **DNS:** add an `A` record such as `sfu.yourdomain.com → 203.0.113.10`.
+   (No domain? A free name from duckdns.org works.)
+3. **Firewall:** allow inbound
+   - TCP 80, 443 (HTTPS for signaling; Caddy fetches the certificate)
+   - UDP 50000 (media)
+   - UDP and TCP 3478 (TURN)
+   - UDP 49160–49200 (TURN relay)
+
+   On Hetzner/DO with no cloud firewall these are already open; with `ufw`:
+   ```sh
+   ufw allow 80,443/tcp && ufw allow 50000/udp && ufw allow 3478 && ufw allow 49160:49200/udp
+   ```
+4. **Install Docker and start it** (as root on the server):
+   ```sh
+   curl -fsSL https://get.docker.com | sh
+   git clone -b claude/wonderful-knuth-n73fow https://github.com/coldzeeyt/mosh
+   cd mosh
+   cp deploy/vps/.env.example deploy/vps/.env
+   nano deploy/vps/.env          # PUBLIC_IP, SFU_DOMAIN, SFU_SECRET, TURN_SECRET
+   docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --build
+   ```
+   The first build takes a few minutes. `curl https://sfu.yourdomain.com/health`
+   should print `ok`.
+5. **Point the API at it.** On Railway, open the **mosh** service → **Variables**
+   and add:
+   ```
+   SFU_URL=wss://sfu.yourdomain.com/ws
+   SFU_SECRET=<same as on the VPS>
+   TURN_URLS=turn:203.0.113.10:3478?transport=udp,turn:203.0.113.10:3478?transport=tcp
+   TURN_SECRET=<same as on the VPS>
+   ```
+   Railway redeploys; voice channels can now be joined.
+
+To update later: `git pull` and run the same `docker compose ... up -d --build`.
+
+### Option B: the SFU on Fly.io
+
+Fly supports UDP, so the SFU alone runs there. (coturn needs a range of relay
+ports, which is easier on a VPS. Without TURN most people still connect fine;
+add Option A's coturn later if someone behind a strict firewall can't.)
+
+```sh
+fly auth login
+fly launch --no-deploy --copy-config -c deploy/fly.sfu.toml --name <your-sfu-app>
+fly ips allocate-v4 -c deploy/fly.sfu.toml        # dedicated IPv4, required for UDP
+fly secrets set -c deploy/fly.sfu.toml SFU_SECRET=<secret> SFU_PUBLIC_IP=<that IPv4>
+fly deploy -c deploy/fly.sfu.toml
+```
+
+Then on Railway set `SFU_URL=wss://<your-sfu-app>.fly.dev/ws` and `SFU_SECRET`.
+Leave `TURN_URLS` empty unless you run coturn somewhere.
+
+### Checking it
+
+- In the app, join a voice channel. The panel above your name shows
+  **Connecting**, then **RTC connected** and a ping in ms.
+- Stuck on Connecting: the UDP port (50000) is blocked, or `SFU_PUBLIC_IP` /
+  `PUBLIC_IP` isn't the machine's real public address.
+- "Voice isn't set up on this Mosh server yet": `SFU_URL` or `SFU_SECRET` is missing
+  on Railway.
+
+### Settings reference
+
+| Where | Variable | Meaning |
+|---|---|---|
+| API | `SFU_URL` | `wss://…/ws` address browsers use for the SFU |
+| API | `SFU_ADMIN_URL` | Optional; where the API reaches the SFU (defaults from `SFU_URL`) |
+| API, SFU | `SFU_SECRET` | Shared secret for join tokens and admin calls |
+| API | `STUN_URLS`, `TURN_URLS` | Comma-separated ICE server URLs given to browsers |
+| API, coturn | `TURN_SECRET` | coturn `static-auth-secret`; API mints 10-minute credentials |
+| SFU | `SFU_PUBLIC_IP` | Address browsers send media to (auto-detected if unset) |
+| SFU | `SFU_UDP_PORT` | Media port, default 50000 |
+| SFU | `SFU_UDP_BIND` | Bind address; `fly-global-services` on Fly |
+| SFU | `PORT` | Signaling HTTP port, default 8081 |

@@ -22,11 +22,13 @@ async function api(method, path, token, body) {
 }
 
 // Collect every RTCPeerConnection the page makes, so the test can read its stats.
-const capturePcs = () => {
+// With FORCE_RELAY=1 every connection must go through the TURN server.
+const capturePcs = (relay) => {
   const Orig = window.RTCPeerConnection;
   window.__pcs = [];
-  window.RTCPeerConnection = function (...a) {
-    const pc = new Orig(...a);
+  window.RTCPeerConnection = function (cfg, ...a) {
+    if (relay) cfg = { ...cfg, iceTransportPolicy: 'relay' };
+    const pc = new Orig(cfg, ...a);
     window.__pcs.push(pc);
     return pc;
   };
@@ -91,7 +93,7 @@ async function waitFor(fn, what, ms = 20000) {
   const page = async (who, token, viewport) => {
     const ctx = await browser.newContext({ viewport, permissions: ['microphone'] });
     await ctx.addInitScript(([t]) => localStorage.setItem('mosh.token', t), [token]);
-    await ctx.addInitScript(capturePcs);
+    await ctx.addInitScript(capturePcs, !!process.env.FORCE_RELAY);
     const p = await ctx.newPage();
     p.on('console', (m) => { if (m.type() === 'error') errors.push(`${who}: ${m.text()}`); });
     p.on('pageerror', (e) => errors.push(`${who} pageerror: ${e.message}`));
@@ -133,6 +135,14 @@ async function waitFor(fn, what, ms = 20000) {
   await B.screenshot({ path: SHOTS + 'voice-phone.png' });
   const ping = await A.locator('.vp .ping').textContent({ timeout: 10000 });
   console.log('  ping shown:', ping);
+  const route = await A.evaluate(async () => {
+    const pc = [...window.__pcs].reverse().find((x) => x.connectionState === 'connected');
+    const st = [...(await pc.getStats()).values()];
+    const pair = st.find((s) => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
+    return st.find((s) => s.id === pair?.localCandidateId)?.candidateType;
+  });
+  console.log('  route:', route);
+  if (process.env.FORCE_RELAY && route !== 'relay') throw new Error('expected a TURN relay route, got ' + route);
 
   step('mute: B stops hearing A');
   await A.getByRole('button', { name: 'Mute', exact: true }).first().click();
