@@ -33,9 +33,11 @@ async fn joining_voice_broadcasts_state_and_issues_credentials() {
     let vs = ga.expect("voice_server").await;
     assert_eq!(vs["channel_id"], vid);
     assert_eq!(vs["bitrate"], 96000);
+    assert_eq!(vs["video"], true);
     let c = claims(vs["token"].as_str().unwrap());
     assert_eq!(c["u"], a.id.as_str());
     assert_eq!(c["r"], vid);
+    assert_eq!(c["v"], true);
     let turn = &vs["ice_servers"][0];
     assert!(turn["username"].as_str().unwrap().ends_with(&format!(":{}", a.id)));
     assert!(!turn["credential"].as_str().unwrap().is_empty());
@@ -154,4 +156,44 @@ async fn kicked_members_leave_voice() {
     let st = ga.expect("voice_state_update").await;
     assert_eq!(st["user_id"], b.id.as_str());
     assert!(st["channel_id"].is_null());
+}
+
+#[tokio::test]
+async fn camera_and_streaming_need_the_stream_permission() {
+    let app = spawn().await;
+    let a = app.register("sa").await;
+    let b = app.register("sb").await;
+    let (sid, _) = app.make_server(&a).await;
+    app.join(&a, &sid, &b).await;
+    let vc = app.post(&a, &format!("/servers/{sid}/channels"), json!({ "name": "Stage", "kind": 1 })).await;
+    let vid = vc["id"].as_str().unwrap();
+    let mut ga = app.gateway(&a).await;
+    let mut gb = app.gateway(&b).await;
+
+    // With the default permissions, camera and Go Live show for everyone.
+    gb.send("voice_state_update", json!({ "channel_id": vid, "self_video": true, "self_stream": true })).await;
+    let vs = gb.expect("voice_server").await;
+    assert_eq!(vs["video"], true);
+    let st = ga.expect("voice_state_update").await;
+    assert_eq!((st["self_video"].clone(), st["self_stream"].clone()), (json!(true), json!(true)));
+
+    // Take STREAM away from @everyone (its id is the server id).
+    let without_stream = mosh_server::perms::DEFAULT_EVERYONE & !mosh_server::perms::STREAM;
+    let (s, _) = app
+        .req(&a, Method::PATCH, &format!("/servers/{sid}/roles/{sid}"), Some(json!({ "permissions": without_stream })))
+        .await;
+    assert_eq!(s, 200);
+    // Rejoining issues credentials without video, and the flags are dropped.
+    gb.send("voice_state_update", json!({ "channel_id": vid, "self_video": true, "self_stream": true, "reconnect": true })).await;
+    let vs = gb.expect("voice_server").await;
+    assert_eq!(vs["video"], false);
+    assert_eq!(claims(vs["token"].as_str().unwrap())["v"], false);
+    loop {
+        let st = ga.expect("voice_state_update").await;
+        if st["user_id"] == b.id.as_str() {
+            assert_eq!(st["self_video"], false);
+            assert_eq!(st["self_stream"], false);
+            break;
+        }
+    }
 }

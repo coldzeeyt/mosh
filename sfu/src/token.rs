@@ -14,6 +14,9 @@ pub struct Claims {
     pub r: String,
     /// Expiry, unix seconds.
     pub e: i64,
+    /// May send video (camera / screen share).
+    #[serde(default)]
+    pub v: bool,
 }
 
 pub fn verify(secret: &[u8], token: &str) -> Option<Claims> {

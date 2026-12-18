@@ -83,8 +83,9 @@ fn now() -> i64 {
 }
 
 /// Token the SFU accepts: base64url(json).base64url(hmac_sha256(secret, json_b64)).
-pub fn sfu_token(secret: &str, user_id: Id, room: Id, ttl_secs: i64) -> String {
-    let body = B64.encode(json!({ "u": user_id.to_string(), "r": room.to_string(), "e": now() + ttl_secs }).to_string());
+/// `video`: whether the user may send camera / screen share (the SFU drops it otherwise).
+pub fn sfu_token(secret: &str, user_id: Id, room: Id, video: bool, ttl_secs: i64) -> String {
+    let body = B64.encode(json!({ "u": user_id.to_string(), "r": room.to_string(), "v": video, "e": now() + ttl_secs }).to_string());
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("hmac key");
     mac.update(body.as_bytes());
     format!("{body}.{}", B64.encode(mac.finalize().into_bytes()))
@@ -233,13 +234,14 @@ pub async fn update(st: &AppState, conn: u64, user_id: Id, u: Update) -> Result<
 
     if moved || u.reconnect || prev.as_ref().map(|p| p.session_id.as_str()) != Some(state.session_id.as_str()) {
         let v = &st.cfg.voice;
-        let token = sfu_token(v.sfu_secret.as_deref().unwrap_or_default(), user_id, cid, 600);
+        let token = sfu_token(v.sfu_secret.as_deref().unwrap_or_default(), user_id, cid, can_stream, 600);
         let d = json!({
             "channel_id": cid,
             "endpoint": v.sfu_url,
             "token": token,
             "ice_servers": ice_servers(st, user_id),
             "bitrate": if ch.server_id.is_some() { ch.bitrate } else { 64_000 },
+            "video": can_stream,
         });
         st.hub.send_conn(conn, "voice_server", &d);
     }

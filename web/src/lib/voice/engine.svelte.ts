@@ -1,9 +1,10 @@
-// Voice connection: gateway voice state + one RTCPeerConnection to the SFU.
+// Voice and video connection: gateway voice state + one RTCPeerConnection to the SFU.
 import { store } from '../store.svelte';
 import { ui } from '../ui.svelte';
 import type { Id } from '../types';
 import { audioContext, outputNode, dbOf, mic } from './audio.svelte';
-import { voiceSettings } from './settings.svelte';
+import { voiceSettings, type StreamPreset } from './settings.svelte';
+import { simulcast, tuneSender, preferCodecs, PRESETS, editSection, opusFmtp, type Layer } from './video';
 
 export type VoiceStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting';
 
@@ -13,6 +14,8 @@ interface ServerInfo {
 	token: string;
 	ice_servers: RTCIceServer[];
 	bitrate: number;
+	/** May send camera / screen share. */
+	video: boolean;
 }
 
 interface TrackInfo {
@@ -22,7 +25,7 @@ interface TrackInfo {
 	kind: 'audio' | 'video';
 }
 
-interface Remote {
+export interface Remote {
 	mid: string;
 	userId: Id;
 	source: string;
@@ -55,12 +58,17 @@ class VoiceEngine {
 	selfDeaf = $state(voiceSettings.s.selfDeaf);
 	/** Remote users currently heard, by user id. */
 	speaking = $state<Record<Id, boolean>>({});
-	/** Remote media, by mid (video arrives in the next phase). */
+	/** Remote media, by mid. */
 	remotes = $state<Record<string, Remote>>({});
+	videoOn = $state(false);
+	streamOn = $state(false);
+	/** Our own camera and screen, for self view. */
+	localCamera = $state<MediaStream | null>(null);
+	localScreen = $state<MediaStream | null>(null);
 
 	private pc: RTCPeerConnection | null = null;
 	private ws: WebSocket | null = null;
-	private info: ServerInfo | null = null;
+	private info = $state.raw<ServerInfo | null>(null);
 	private tracks: Record<string, TrackInfo> = {};
 	private signal: Promise<unknown> = Promise.resolve();
 	private attempt = 0;
@@ -71,6 +79,12 @@ class VoiceEngine {
 	private buf = new Float32Array(512);
 	private started = false;
 	private seq = 0;
+	private txMic: RTCRtpTransceiver | null = null;
+	private txCam: RTCRtpTransceiver | null = null;
+	private txScreen: RTCRtpTransceiver | null = null;
+	private txScreenAudio: RTCRtpTransceiver | null = null;
+	/** Simulcast layer wanted per remote video ("user:source"). */
+	private layers = new Map<string, Layer>();
 
 	start() {
 		if (this.started) return;
@@ -85,6 +99,11 @@ class VoiceEngine {
 
 	get connectedChannel() {
 		return this.channelId ? store.channels[this.channelId] : undefined;
+	}
+
+	/** Whether this call lets us send camera / screen share. */
+	get canVideo(): boolean {
+		return !!this.info?.video;
 	}
 
 	isSpeaking(uid: Id): boolean {
@@ -157,11 +176,116 @@ class VoiceEngine {
 		}
 	}
 
+	// ---------- camera and screen share ----------
+
+	async toggleVideo() {
+		if (this.videoOn) return this.stopVideo();
+		if (!this.channelId || !this.canVideo) return;
+		try {
+			const dev = voiceSettings.s.videoDevice;
+			const s = await navigator.mediaDevices.getUserMedia({
+				video: {
+					deviceId: dev && dev !== 'default' ? { exact: dev } : undefined,
+					width: { ideal: 1280 },
+					height: { ideal: 720 },
+					frameRate: { ideal: 30, max: 30 }
+				}
+			});
+			const track = s.getVideoTracks()[0];
+			if (!this.channelId) return track.stop();
+			track.contentHint = 'motion';
+			track.onended = () => this.localCamera?.getVideoTracks()[0] === track && this.stopVideo();
+			this.localCamera = new MediaStream([track]);
+			this.videoOn = true;
+			await this.txCam?.sender.replaceTrack(track);
+			if (this.txCam) await tuneSender(this.txCam.sender, 'camera', voiceSettings.s.streamPreset);
+			this.sendState();
+		} catch (e) {
+			ui.toast(e instanceof DOMException && e.name === 'NotAllowedError' ? 'Camera access was blocked.' : "Couldn't start the camera.", true);
+		}
+	}
+
+	stopVideo(announce = true) {
+		this.localCamera?.getTracks().forEach((t) => t.stop());
+		this.localCamera = null;
+		const was = this.videoOn;
+		this.videoOn = false;
+		void this.txCam?.sender.replaceTrack(null).catch(() => {});
+		if (was && announce && this.channelId) this.sendState();
+	}
+
+	/** Switch camera without turning it off. */
+	async restartVideo() {
+		if (!this.videoOn) return;
+		this.stopVideo(false);
+		await this.toggleVideo();
+	}
+
+	async startStream(preset: StreamPreset = voiceSettings.s.streamPreset) {
+		if (!this.channelId || !this.canVideo) return;
+		voiceSettings.set('streamPreset', preset);
+		const p = PRESETS[preset];
+		let s: MediaStream;
+		try {
+			s = await navigator.mediaDevices.getDisplayMedia({
+				video: { width: { ideal: p.width }, height: { ideal: p.height }, frameRate: { ideal: p.fps, max: p.fps } },
+				// System / tab audio where the browser offers it (Chrome on Windows, tab audio elsewhere).
+				audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+				// Non-standard hints Chrome understands.
+				...({ systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include' } as object)
+			});
+		} catch (e) {
+			if (!(e instanceof DOMException && e.name === 'NotAllowedError')) ui.toast("Couldn't start screen sharing.", true);
+			return;
+		}
+		if (!this.channelId) return s.getTracks().forEach((t) => t.stop());
+		this.stopStream(false);
+		const video = s.getVideoTracks()[0];
+		video.contentHint = p.fps >= 60 ? 'motion' : 'detail';
+		// The browser's own "Stop sharing" button.
+		video.onended = () => this.localScreen === s && this.stopStream();
+		this.localScreen = s;
+		this.streamOn = true;
+		await this.txScreen?.sender.replaceTrack(video);
+		if (this.txScreen) await tuneSender(this.txScreen.sender, 'screen', preset);
+		await this.txScreenAudio?.sender.replaceTrack(s.getAudioTracks()[0] ?? null);
+		this.sendState();
+	}
+
+	stopStream(announce = true) {
+		this.localScreen?.getTracks().forEach((t) => t.stop());
+		this.localScreen = null;
+		const was = this.streamOn;
+		this.streamOn = false;
+		void this.txScreen?.sender.replaceTrack(null).catch(() => {});
+		void this.txScreenAudio?.sender.replaceTrack(null).catch(() => {});
+		if (was && announce && this.channelId) this.sendState();
+	}
+
+	/** Ask the SFU for the layer that suits how large `userId`'s video is drawn. */
+	requestLayer(userId: Id, source: string, layer: Layer) {
+		const key = `${userId}:${source}`;
+		if (this.layers.get(key) === layer) return;
+		this.layers.set(key, layer);
+		this.sendLayer(userId, source, layer);
+	}
+
+	private sendLayer(userId: Id, source: string, layer: Layer) {
+		if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'layer', user_id: userId, source, layer }));
+	}
+
+	/** Remote video tracks of one user, by source. */
+	videoOf(userId: Id, source: 'camera' | 'screen'): Remote | undefined {
+		return Object.values(this.remotes).find((r) => r.kind === 'video' && r.userId === userId && r.source === source);
+	}
+
 	private sendState(reconnect = false) {
 		store.gateway?.send('voice_state_update', {
 			channel_id: this.channelId,
 			self_mute: this.selfMute,
 			self_deaf: this.selfDeaf,
+			self_video: this.videoOn,
+			self_stream: this.streamOn,
 			reconnect
 		});
 	}
@@ -194,6 +318,8 @@ class VoiceEngine {
 					this.drop();
 				} else if (d.channel_id) {
 					mic.muted = this.selfMute || this.selfDeaf || d.mute;
+					if (this.videoOn && !d.self_video) this.stopVideo(false);
+					if (this.streamOn && !d.self_stream) this.stopStream(false);
 				}
 				break;
 			}
@@ -214,7 +340,21 @@ class VoiceEngine {
 
 		const pc = new RTCPeerConnection({ iceServers: info.ice_servers, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
 		this.pc = pc;
+		// Every sender we may ever use is in the first offer, so turning the camera
+		// or screen share on later is a track swap with no renegotiation.
 		const tx = pc.addTransceiver(mic.track, { direction: 'sendonly' });
+		this.txMic = tx;
+		this.txCam = this.txScreen = this.txScreenAudio = null;
+		if (info.video) {
+			const cam = this.localCamera?.getVideoTracks()[0];
+			const scr = this.localScreen?.getVideoTracks()[0];
+			const scrAudio = this.localScreen?.getAudioTracks()[0];
+			this.txCam = pc.addTransceiver(cam ?? 'video', { direction: 'sendonly', sendEncodings: simulcast() });
+			this.txScreen = pc.addTransceiver(scr ?? 'video', { direction: 'sendonly', sendEncodings: simulcast() });
+			this.txScreenAudio = pc.addTransceiver(scrAudio ?? 'audio', { direction: 'sendonly' });
+			preferCodecs(this.txCam, 'camera');
+			preferCodecs(this.txScreen, 'screen');
+		}
 		pc.ontrack = (e) => this.attach(e.transceiver.mid, e.track);
 		pc.onconnectionstatechange = () => this.pcState(pc);
 
@@ -236,7 +376,7 @@ class VoiceEngine {
 		let offered = false;
 		const join = () => {
 			if (offered && ws.readyState === WebSocket.OPEN)
-				ws.send(JSON.stringify({ t: 'join', token: info.token, sdp: pc.localDescription!.sdp, sources: { [tx.mid ?? '0']: 'mic' } }));
+				ws.send(JSON.stringify({ t: 'join', token: info.token, sdp: pc.localDescription!.sdp, sources: this.sources() }));
 		};
 		ws.onopen = join;
 
@@ -247,18 +387,40 @@ class VoiceEngine {
 		join();
 	}
 
+	/** Which of our m-lines carries what, for the SFU. */
+	private sources(): Record<string, string> {
+		const out: Record<string, string> = {};
+		const add = (t: RTCRtpTransceiver | null, name: string) => t?.mid != null && (out[t.mid] = name);
+		add(this.txMic, 'mic');
+		add(this.txCam, 'camera');
+		add(this.txScreen, 'screen');
+		add(this.txScreenAudio, 'screen_audio');
+		return out;
+	}
+
 	private async signalMessage(pc: RTCPeerConnection, ws: WebSocket, m: any, info: ServerInfo) {
 		if (this.pc !== pc) return;
 		switch (m.t) {
 			case 'answer': {
-				await pc.setRemoteDescription({ type: 'answer', sdp: tuneOpus(m.sdp, info.bitrate) });
-				const sender = pc.getSenders()[0];
+				let sdp = tuneOpus(m.sdp, info.bitrate);
+				// Game and music audio from a screen share: stereo, high bitrate.
+				const sam = this.txScreenAudio?.mid;
+				if (sam) sdp = editSection(sdp, sam, (sec) => opusFmtp(sec, 'minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=128000'));
+				await pc.setRemoteDescription({ type: 'answer', sdp });
+				const sender = this.txMic?.sender ?? pc.getSenders()[0];
 				const p = sender.getParameters();
 				if (p.encodings?.[0]) {
 					p.encodings[0].maxBitrate = info.bitrate;
 					p.encodings[0].priority = 'high';
 					p.encodings[0].networkPriority = 'high';
 					await sender.setParameters(p).catch(() => {});
+				}
+				if (this.txCam) await tuneSender(this.txCam.sender, 'camera', voiceSettings.s.streamPreset);
+				if (this.txScreen) await tuneSender(this.txScreen.sender, 'screen', voiceSettings.s.streamPreset);
+				// Layers chosen before a reconnect still apply.
+				for (const [key, layer] of this.layers) {
+					const [uid, source] = key.split(':');
+					this.sendLayer(uid, source, layer);
 				}
 				break;
 			}
@@ -349,6 +511,10 @@ class VoiceEngine {
 		}
 		this.remotes[mid] = r;
 		this.refreshGains();
+		if (info.kind === 'video') {
+			const want = this.layers.get(`${info.user_id}:${info.source}`);
+			if (want) this.sendLayer(info.user_id, info.source, want);
+		}
 	}
 
 	private detach(mid: string) {
@@ -358,7 +524,7 @@ class VoiceEngine {
 		r.gain?.disconnect();
 		if (r.el) r.el.srcObject = null;
 		delete this.remotes[mid];
-		if (r.kind === 'audio' && this.speaking[r.userId]) delete this.speaking[r.userId];
+		if (r.source === 'mic' && this.speaking[r.userId]) delete this.speaking[r.userId];
 	}
 
 	private startTimers() {
@@ -370,7 +536,8 @@ class VoiceEngine {
 	private meter() {
 		const now = performance.now();
 		for (const r of Object.values(this.remotes)) {
-			if (!r.analyser) continue;
+			// Speaking rings follow the microphone only, not shared screen audio.
+			if (!r.analyser || r.source !== 'mic') continue;
 			if (dbOf(r.analyser, this.buf) > -55) r.lastVoiceAt = now;
 			const on = now - r.lastVoiceAt < 250 && !voiceSettings.isLocallyMuted(r.userId);
 			if (on !== !!this.speaking[r.userId]) {
@@ -413,6 +580,9 @@ class VoiceEngine {
 	/** Forget the voice session locally (left, kicked, or moved elsewhere). */
 	private drop() {
 		const had = this.channelId != null;
+		this.stopVideo(false);
+		this.stopStream(false);
+		this.layers.clear();
 		this.teardown();
 		this.channelId = null;
 		this.status = 'idle';

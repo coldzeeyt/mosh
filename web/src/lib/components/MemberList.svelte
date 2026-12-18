@@ -47,6 +47,7 @@
 			>
 				<Avatar id={u.id} name={u.display_name} src={store.users[u.id]?.avatar ?? u.avatar} size={32} status={p} />
 				<span class="n" style:color={store.roleColor(sid, u.id)}>{store.nameIn(sid, u)}</span>
+				{#if store.voiceStates[u.id]?.self_stream}<span class="live-badge" title="Streaming">LIVE</span>{/if}
 				{#if sid && store.servers[sid]?.owner_id === u.id}<span class="tag" title="Server owner">owner</span>{/if}
 				{#if channel.kind === KIND.GROUP_DM && channel.owner_id === u.id}<span class="tag">owner</span>{/if}
 			</button>

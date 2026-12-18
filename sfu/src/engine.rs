@@ -27,6 +27,8 @@ pub enum Cmd {
         user: String,
         offer: SdpOffer,
         sources: HashMap<String, String>,
+        /// May send camera / screen share.
+        video: bool,
         out: UnboundedSender<Out>,
     },
     Answer { conn: ConnId, answer: SdpAnswer },
@@ -83,8 +85,10 @@ struct TrackOut {
     source: String,
     kind: MediaKind,
     state: OutState,
-    /// Layer the viewer wants.
+    /// Layer the viewer asked for (by tile size).
     want: Rid,
+    /// Highest layer the viewer's bandwidth allows right now.
+    cap: Rid,
     /// Layer currently forwarded.
     cur: Option<Option<Rid>>,
     /// Timestamp continuity across layer switches.
@@ -119,6 +123,8 @@ struct Client {
     joined: Instant,
     connected: bool,
     server_muted: bool,
+    /// Allowed to send video (token claim); otherwise video is not forwarded.
+    video: bool,
 }
 
 /// Things one client's output causes for the others in its room.
@@ -246,7 +252,7 @@ impl Engine {
 
     fn command(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Join { conn, room, user, offer, sources, out } => self.join(conn, room, user, offer, sources, out),
+            Cmd::Join { conn, room, user, offer, sources, video, out } => self.join(conn, room, user, offer, sources, video, out),
             Cmd::Answer { conn, answer } => {
                 if let Some(c) = self.clients.get_mut(&conn) {
                     c.accept_answer(answer);
@@ -304,6 +310,7 @@ impl Engine {
         user: String,
         offer: SdpOffer,
         sources: HashMap<String, String>,
+        video: bool,
         out: UnboundedSender<Out>,
     ) {
         // A user is in at most one call at a time; a new connection replaces the old one.
@@ -352,6 +359,7 @@ impl Engine {
             joined: now,
             connected: false,
             server_muted: false,
+            video,
         };
         // Everything already being sent in this room.
         for other in self.rooms.get(&room).into_iter().flatten().filter_map(|i| self.clients.get(i)) {
@@ -443,6 +451,7 @@ impl Engine {
                                         kind: *kind,
                                         state: OutState::ToOpen,
                                         want: default_layer(source),
+                                        cap: "h".into(),
                                         cur: None,
                                         ts_offset: 0,
                                         last_out: None,
@@ -504,6 +513,7 @@ impl TrackOut {
             kind: t.kind,
             state: OutState::ToOpen,
             want: default_layer(&t.source),
+            cap: "h".into(),
             cur: None,
             ts_offset: 0,
             last_out: None,
@@ -642,9 +652,12 @@ impl Client {
                 let source = self.sources.get(&m.mid.to_string()).cloned().unwrap_or_else(|| {
                     if m.kind == MediaKind::Audio { "mic".into() } else { "camera".into() }
                 });
-                // Audio is announced at once so peers have the m-line ready;
-                // video only once it actually flows.
-                let active = m.kind == MediaKind::Audio;
+                if !self.video && (m.kind == MediaKind::Video || source == "screen_audio") {
+                    return;
+                }
+                // The microphone is announced at once so peers have the m-line ready;
+                // video and screen audio only once they actually flow.
+                let active = m.kind == MediaKind::Audio && source != "screen_audio";
                 self.tracks_in.push(TrackIn {
                     mid: m.mid,
                     kind: m.kind,
@@ -673,7 +686,7 @@ impl Client {
                 let Some(t) = self.tracks_in.iter_mut().find(|t| t.mid == p.mid) else { return };
                 if p.paused {
                     t.seen.remove(&p.rid);
-                    if t.kind == MediaKind::Video && t.active && t.seen.is_empty() {
+                    if (t.kind == MediaKind::Video || t.source == "screen_audio") && t.active && t.seen.is_empty() {
                         t.active = false;
                         props.push(Prop::TrackInactive(self.id, p.mid));
                     }
@@ -694,6 +707,8 @@ impl Client {
     }
 
     /// Choose simulcast layers to fit the estimated bandwidth to this viewer.
+    /// Starts from what the viewer asked for every time, so quality comes back
+    /// as soon as the estimate does.
     fn adapt_layers(&mut self, bps: f64) {
         // Rough per-layer costs; screen layers are larger.
         fn cost(source: &str, layer: &str) -> f64 {
@@ -705,7 +720,9 @@ impl Client {
             return;
         }
         let budget = bps * 0.85 - 64_000.0 * 4.0;
-        let mut total: f64 = videos.iter().map(|i| cost(&self.tracks_out[*i].source, &*self.tracks_out[*i].want)).sum();
+        let mut layer: HashMap<usize, &'static str> =
+            videos.iter().map(|i| (*i, LAYERS.iter().copied().find(|l| *l == &*self.tracks_out[*i].want).unwrap_or("m"))).collect();
+        let mut total: f64 = videos.iter().map(|i| cost(&self.tracks_out[*i].source, layer[i])).sum();
         // Step layers down, cameras before screens, until the total fits.
         let mut order = videos.clone();
         order.sort_by_key(|i| self.tracks_out[*i].source == "screen");
@@ -713,15 +730,19 @@ impl Client {
         while total > budget && changed {
             changed = false;
             for i in &order {
-                let t = &mut self.tracks_out[*i];
-                let next = match &*t.want { "h" => "m", "m" => "l", _ => continue };
-                total -= cost(&t.source, &*t.want) - cost(&t.source, next);
-                t.want = next.into();
+                let cur = layer[i];
+                let next = match cur { "h" => "m", "m" => "l", _ => continue };
+                let src = &self.tracks_out[*i].source;
+                total -= cost(src, cur) - cost(src, next);
+                layer.insert(*i, next);
                 changed = true;
                 if total <= budget {
                     break;
                 }
             }
+        }
+        for (i, l) in layer {
+            self.tracks_out[i].cap = l.into();
         }
     }
 
@@ -734,7 +755,8 @@ impl Client {
         let mut kf = None;
         if data.rid.is_some() {
             // Best layer at or below what is wanted that is actually arriving.
-            let wanted = LAYERS.iter().position(|l| *l == &*t.want).unwrap_or(1);
+            let pos = |r: &Rid| LAYERS.iter().position(|l| *l == &**r).unwrap_or(1);
+            let wanted = pos(&t.want).max(pos(&t.cap));
             let target = LAYERS[wanted..]
                 .iter()
                 .map(|l| Some(Rid::from(*l)))

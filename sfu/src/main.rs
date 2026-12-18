@@ -218,7 +218,7 @@ async fn session(app: App, mut ws: WebSocket) {
                         };
                         joined = true;
                         let _ = app.engine.send(Cmd::Join {
-                            conn, room: claims.r, user: claims.u, offer, sources, out: out_tx.clone(),
+                            conn, room: claims.r, user: claims.u, offer, sources, video: claims.v, out: out_tx.clone(),
                         });
                     }
                     In::Answer { sdp } if joined => {

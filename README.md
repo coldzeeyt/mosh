@@ -30,4 +30,8 @@ MOSH_URL=http://localhost:8080 node e2e/chat-flow.cjs
 # Needs the API and SFU running. Optional: FORCE_RELAY=1 (media only through TURN),
 # SFU_RESTART_CMD="<command that restarts the SFU>" (checks automatic reconnect).
 MOSH_URL=http://localhost:8080 node e2e/voice-call.cjs
+
+# Two-browser video: camera arrives, simulcast layers switch, Go Live (VP9/AV1),
+# two streams at once, LIVE badges, phone width, video in a DM call.
+MOSH_URL=http://localhost:8080 node e2e/video-call.cjs
 ```

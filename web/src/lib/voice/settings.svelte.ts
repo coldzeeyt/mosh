@@ -1,6 +1,7 @@
 // Voice preferences, kept in localStorage.
 
 export type InputMode = 'vad' | 'ptt';
+export type StreamPreset = '720p30' | '1080p30' | '1080p60';
 
 interface Saved {
 	inputDevice: string;
@@ -20,6 +21,8 @@ interface Saved {
 	/** Per-user volume, percent 0..200. */
 	userVolume: Record<string, number>;
 	localMute: Record<string, boolean>;
+	videoDevice: string;
+	streamPreset: StreamPreset;
 }
 
 const KEY = 'mosh.voice';
@@ -38,7 +41,9 @@ const defaults: Saved = {
 	selfMute: false,
 	selfDeaf: false,
 	userVolume: {},
-	localMute: {}
+	localMute: {},
+	videoDevice: 'default',
+	streamPreset: '1080p30'
 };
 
 function load(): Saved {

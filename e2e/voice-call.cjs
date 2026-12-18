@@ -104,8 +104,6 @@ async function waitFor(fn, what, ms = 20000) {
   const A = await page('A', a.token, { width: 1280, height: 800 });
   const B = await page('B', b.token, { width: 375, height: 740 });
 
-  if (process.env.VOICE_DEBUG) for (const [n, P] of [['A', A], ['B', B]])
-    P.on('console', (m) => m.text().includes('MOSHTRACE') && console.log(`  ${n}>`, m.text().slice(0, 400).replace(/\n/g, ' | ')));
   step('both open the voice channel and join');
   await A.goto(`${BASE}/channels/${server.id}/${vc.id}`);
   await B.goto(`${BASE}/channels/${server.id}/${vc.id}`);

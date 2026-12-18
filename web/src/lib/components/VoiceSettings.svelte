@@ -1,11 +1,17 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { mic, applyOutputDevice, setOutputVolume } from '#lib/voice/audio.svelte.js';
-	import { voiceSettings, keyLabel, type InputMode } from '#lib/voice/settings.svelte.js';
+	import { voiceSettings, keyLabel, type InputMode, type StreamPreset } from '#lib/voice/settings.svelte.js';
+	import { voice } from '#lib/voice/engine.svelte.js';
+	import { PRESETS } from '#lib/voice/video.js';
 
 	const s = voiceSettings.s;
 	let inputs = $state<MediaDeviceInfo[]>([]);
 	let outputs = $state<MediaDeviceInfo[]>([]);
+	let cameras = $state<MediaDeviceInfo[]>([]);
+	let preview = $state<MediaStream | null>(null);
+	let previewEl: HTMLVideoElement | undefined = $state();
+	let camError = $state('');
 	let testing = $state(false);
 	let binding = $state(false);
 	let canPickOutput = $state(true);
@@ -14,7 +20,34 @@
 		const all = await navigator.mediaDevices.enumerateDevices();
 		inputs = all.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'communications');
 		outputs = all.filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'communications');
+		cameras = all.filter((d) => d.kind === 'videoinput');
 	}
+
+	async function startPreview() {
+		stopPreview();
+		camError = '';
+		try {
+			const id = s.videoDevice;
+			preview = await navigator.mediaDevices.getUserMedia({
+				video: { deviceId: id && id !== 'default' ? { exact: id } : undefined, width: { ideal: 1280 }, height: { ideal: 720 } }
+			});
+			void listDevices();
+		} catch {
+			camError = 'No camera found, or access was blocked.';
+		}
+	}
+	function stopPreview() {
+		preview?.getTracks().forEach((t) => t.stop());
+		preview = null;
+	}
+	function setCamera(id: string) {
+		voiceSettings.set('videoDevice', id);
+		if (preview) void startPreview();
+		void voice.restartVideo();
+	}
+	$effect(() => {
+		if (previewEl && previewEl.srcObject !== preview) previewEl.srcObject = preview;
+	});
 
 	onMount(() => {
 		const AC = AudioContext.prototype as AudioContext & { setSinkId?: unknown };
@@ -26,6 +59,7 @@
 		navigator.mediaDevices.removeEventListener('devicechange', listDevices);
 		mic.setMonitor(false);
 		mic.release();
+		stopPreview();
 	});
 
 	function setInput(id: string) {
@@ -73,7 +107,7 @@
 	let over = $derived(mic.level > s.threshold);
 </script>
 
-<h2>Voice</h2>
+<h2>Voice &amp; video</h2>
 
 <div class="cols">
 	<div class="field">
@@ -152,7 +186,51 @@
 <label class="check"><input type="checkbox" checked={s.echoCancellation} onchange={(e) => setProcessing('echoCancellation', e.currentTarget.checked)} /> <span>Echo cancellation</span></label>
 <label class="check"><input type="checkbox" checked={s.autoGain} onchange={(e) => setProcessing('autoGain', e.currentTarget.checked)} /> <span>Automatic gain control</span></label>
 
+<h3>Video</h3>
+<div class="cols">
+	<div class="field">
+		<label for="vcam">Camera</label>
+		<select id="vcam" value={s.videoDevice} onchange={(e) => setCamera(e.currentTarget.value)}>
+			<option value="default">Default</option>
+			{#each cameras.filter((d) => d.deviceId && d.deviceId !== 'default') as d (d.deviceId)}
+				<option value={d.deviceId}>{d.label || 'Camera'}</option>
+			{/each}
+		</select>
+	</div>
+	<div class="field">
+		<label for="vq">Screen share quality</label>
+		<select id="vq" value={s.streamPreset} onchange={(e) => voiceSettings.set('streamPreset', e.currentTarget.value as StreamPreset)}>
+			{#each Object.entries(PRESETS) as [id, p] (id)}
+				<option value={id}>{p.label}</option>
+			{/each}
+		</select>
+	</div>
+</div>
+<div class="cam">
+	{#if preview}
+		<video bind:this={previewEl} class="preview" muted autoplay playsinline></video>
+	{/if}
+	<button class="btn" onclick={() => (preview ? stopPreview() : startPreview())}>{preview ? 'Stop preview' : 'Preview camera'}</button>
+</div>
+{#if camError}<p class="error">{camError}</p>{/if}
+
 <style>
+	.cam {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 10px;
+		margin-top: 4px;
+	}
+	.preview {
+		width: 100%;
+		max-width: 420px;
+		aspect-ratio: 16 / 9;
+		background: #111;
+		border-radius: 4px;
+		object-fit: cover;
+		transform: scaleX(-1);
+	}
 	h2 {
 		font-size: 22px;
 		margin-bottom: 20px;

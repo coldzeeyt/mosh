@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { MicOff, HeadphoneOff } from '@lucide/svelte';
+	import { MicOff, HeadphoneOff, Video } from '@lucide/svelte';
 	import { store } from '#lib/store.svelte.js';
 	import { ui } from '#lib/ui.svelte.js';
 	import { voice } from '#lib/voice/engine.svelte.js';
@@ -26,6 +26,8 @@
 			{#if vs.mute}<span title="Server muted" class="srv"><MicOff size={15} /></span>
 			{:else if vs.self_mute || localMuted}<span title={localMuted ? 'Muted for you' : 'Muted'}><MicOff size={15} /></span>{/if}
 			{#if vs.self_deaf}<span title="Deafened"><HeadphoneOff size={15} /></span>{/if}
+			{#if vs.self_video}<span title="Camera on"><Video size={15} /></span>{/if}
+			{#if vs.self_stream}<span class="live-badge">LIVE</span>{/if}
 		</span>
 	</button>
 {/if}
@@ -58,6 +60,7 @@
 	}
 	.flags {
 		display: flex;
+		align-items: center;
 		gap: 3px;
 		color: var(--text-3);
 	}

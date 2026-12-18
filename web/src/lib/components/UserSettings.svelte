@@ -56,7 +56,7 @@
 	title="User settings"
 	tabs={[
 		{ id: 'profile', label: 'Profile' },
-		{ id: 'voice', label: 'Voice' },
+		{ id: 'voice', label: 'Voice & video' },
 		{ id: 'appearance', label: 'Appearance' },
 		{ id: 'logout', label: 'Log out', danger: true }
 	]}
