@@ -11,6 +11,7 @@ FROM rust:1-bookworm AS server
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY server/ server/
+COPY sfu/ sfu/
 RUN cargo build --release -p mosh-server
 
 FROM debian:bookworm-slim
