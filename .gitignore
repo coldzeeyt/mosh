@@ -1,0 +1,10 @@
+target/
+node_modules/
+web/build/
+web/.svelte-kit/
+data/
+.env
+*.log
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+sounds/.venv/
