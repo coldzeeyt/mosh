@@ -84,13 +84,13 @@ Any VPS with a public IPv4 on its network interface works: Hetzner CX22
    (No domain? A free name from duckdns.org works.)
 3. **Firewall:** allow inbound
    - TCP 80, 443 (HTTPS for signaling; Caddy fetches the certificate)
-   - UDP 50000 (media)
+   - UDP and TCP 50000 (media; TCP is the fallback for networks that block UDP)
    - UDP and TCP 3478 (TURN)
    - UDP 49160–49200 (TURN relay)
 
    On Hetzner/DO with no cloud firewall these are already open; with `ufw`:
    ```sh
-   ufw allow 80,443/tcp && ufw allow 50000/udp && ufw allow 3478 && ufw allow 49160:49200/udp
+   ufw allow 80,443/tcp && ufw allow 50000 && ufw allow 3478 && ufw allow 49160:49200/udp
    ```
 4. **Install Docker and start it** (as root on the server):
    ```sh

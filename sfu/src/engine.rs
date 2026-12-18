@@ -1,4 +1,4 @@
-//! The media engine: one UDP socket, many `str0m::Rtc` instances, packets
+//! The media engine: one UDP socket (plus optional ICE-TCP), many `str0m::Rtc` instances, packets
 //! forwarded between peers in the same room. No decoding, mixing or transcoding.
 
 use std::collections::HashMap;
@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 use str0m::bwe::Bitrate;
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::media::{Direction, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Rid};
-use str0m::net::{Protocol, Receive};
+use str0m::net::{Protocol, Receive, TcpType};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use serde::Serialize;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+use crate::tcp::TcpEvent;
 
 pub type ConnId = u64;
 
@@ -128,9 +130,40 @@ enum Prop {
     Keyframe { origin: ConnId, mid: Mid, rid: Option<Rid>, kind: KeyframeRequestKind },
 }
 
+/// Where packets go out: the UDP socket and any open ICE-TCP connections.
+pub struct Net {
+    udp: Option<(UdpSocket, SocketAddr)>,
+    /// Advertised TCP address, and writers for each connected TCP peer.
+    tcp: Option<SocketAddr>,
+    tcp_peers: HashMap<SocketAddr, UnboundedSender<Vec<u8>>>,
+}
+
+impl Net {
+    fn send(&self, proto: Protocol, to: SocketAddr, data: &[u8]) {
+        match proto {
+            Protocol::Udp => {
+                if let Some((s, _)) = &self.udp {
+                    let _ = s.try_send_to(data, to);
+                }
+            }
+            _ => {
+                if let Some(tx) = self.tcp_peers.get(&to) {
+                    let _ = tx.send(data.to_vec());
+                }
+            }
+        }
+    }
+}
+
+async fn recv_udp(udp: &Option<(UdpSocket, SocketAddr)>, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+    match udp {
+        Some((s, _)) => s.recv_from(buf).await,
+        None => std::future::pending().await,
+    }
+}
+
 pub struct Engine {
-    socket: UdpSocket,
-    public: SocketAddr,
+    net: Net,
     clients: HashMap<ConnId, Client>,
     rooms: HashMap<Arc<str>, Vec<ConnId>>,
     props: Vec<Prop>,
@@ -138,11 +171,13 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(socket: UdpSocket, public: SocketAddr) -> Self {
-        Engine { socket, public, clients: HashMap::new(), rooms: HashMap::new(), props: vec![], buf: vec![0; 2000] }
+    /// `udp`: socket and the address advertised for it. `tcp`: advertised ICE-TCP address.
+    pub fn new(udp: Option<(UdpSocket, SocketAddr)>, tcp: Option<SocketAddr>) -> Self {
+        let net = Net { udp, tcp, tcp_peers: HashMap::new() };
+        Engine { net, clients: HashMap::new(), rooms: HashMap::new(), props: vec![], buf: vec![0; 2000] }
     }
 
-    pub async fn run(mut self, mut rx: UnboundedReceiver<Cmd>) {
+    pub async fn run(mut self, mut rx: UnboundedReceiver<Cmd>, mut tcp_rx: UnboundedReceiver<TcpEvent>) {
         loop {
             let deadline = self
                 .clients
@@ -156,9 +191,23 @@ impl Engine {
                     Some(cmd) => self.command(cmd),
                     None => return,
                 },
-                r = self.socket.recv_from(&mut self.buf) => match r {
-                    Ok((n, source)) => self.receive(n, source),
+                r = recv_udp(&self.net.udp, &mut self.buf) => match r {
+                    Ok((n, source)) => {
+                        let dest = self.net.udp.as_ref().map(|u| u.1).unwrap();
+                        let buf = std::mem::take(&mut self.buf);
+                        self.receive(Protocol::Udp, &buf[..n], source, dest);
+                        self.buf = buf;
+                    }
                     Err(e) => tracing::debug!("udp recv: {e}"),
+                },
+                Some(ev) = tcp_rx.recv() => match ev {
+                    TcpEvent::Open { peer, tx } => { self.net.tcp_peers.insert(peer, tx); }
+                    TcpEvent::Closed { peer } => { self.net.tcp_peers.remove(&peer); }
+                    TcpEvent::Data { peer, data } => {
+                        if let Some(dest) = self.net.tcp {
+                            self.receive(Protocol::Tcp, &data, peer, dest);
+                        }
+                    }
                 },
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
             }
@@ -181,12 +230,9 @@ impl Engine {
         }
     }
 
-    fn receive(&mut self, n: usize, source: SocketAddr) {
-        let Ok(contents) = self.buf[..n].try_into() else { return };
-        let input = Input::Receive(
-            Instant::now(),
-            Receive { proto: Protocol::Udp, source, destination: self.public, contents },
-        );
+    fn receive(&mut self, proto: Protocol, data: &[u8], source: SocketAddr, destination: SocketAddr) {
+        let Ok(contents) = data.try_into() else { return };
+        let input = Input::Receive(Instant::now(), Receive { proto, source, destination, contents });
         let Some(id) = self.clients.values().find(|c| c.rtc.accepts(&input)).map(|c| c.id) else {
             return;
         };
@@ -271,8 +317,15 @@ impl Engine {
             .set_ice_lite(true)
             .enable_bwe(Some(Bitrate::kbps(1500)))
             .build(now);
-        if let Ok(cand) = Candidate::host(self.public, "udp") {
-            rtc.add_local_candidate(cand);
+        if let Some((_, addr)) = &self.net.udp {
+            if let Ok(cand) = Candidate::host(*addr, "udp") {
+                rtc.add_local_candidate(cand);
+            }
+        }
+        if let Some(addr) = self.net.tcp {
+            if let Ok(cand) = Candidate::builder().tcp().host(addr).tcptype(TcpType::Passive).build() {
+                rtc.add_local_candidate(cand);
+            }
         }
         let answer = match rtc.sdp_api().accept_offer(offer) {
             Ok(a) => a,
@@ -347,7 +400,7 @@ impl Engine {
         while let Some(id) = queue.pop() {
             let Some(c) = self.clients.get_mut(&id) else { continue };
             c.negotiate();
-            c.poll(&self.socket, &mut self.props);
+            c.poll(&self.net, &mut self.props);
             if self.props.is_empty() {
                 continue;
             }
@@ -545,7 +598,7 @@ impl Client {
         });
     }
 
-    fn poll(&mut self, socket: &UdpSocket, props: &mut Vec<Prop>) {
+    fn poll(&mut self, net: &Net, props: &mut Vec<Prop>) {
         loop {
             if !self.rtc.is_alive() {
                 self.timeout = Instant::now();
@@ -553,7 +606,7 @@ impl Client {
             }
             match self.rtc.poll_output() {
                 Ok(Output::Transmit(t)) => {
-                    let _ = socket.try_send_to(&t.contents, t.destination);
+                    net.send(t.proto, t.destination, &t.contents);
                 }
                 Ok(Output::Timeout(t)) => {
                     self.timeout = t;
@@ -575,8 +628,12 @@ impl Client {
                 tracing::info!(conn = self.id, "rtc connected");
             }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                // The client reconnects with a fresh connection.
-                self.rtc.disconnect();
+                // Before the first connection this only means "no usable pair yet":
+                // an ICE-TCP connection may still be on its way (the never-connected
+                // timer covers real failures). After it, the client reconnects afresh.
+                if self.connected {
+                    self.rtc.disconnect();
+                }
             }
             Event::MediaAdded(m) => {
                 if !matches!(m.direction, Direction::RecvOnly | Direction::SendRecv) {

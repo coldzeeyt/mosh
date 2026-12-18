@@ -78,8 +78,10 @@ async function waitFor(fn, what, ms = 20000) {
 
 (async () => {
   const errors = [];
+  // Full Chromium (not the stripped headless shell): it also offers ICE-TCP, like real browsers.
   const browser = await chromium.launch({
-    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+    channel: 'chromium',
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--no-proxy-server'],
   });
   const step = (s) => console.log('·', s);
 
@@ -102,11 +104,25 @@ async function waitFor(fn, what, ms = 20000) {
   const A = await page('A', a.token, { width: 1280, height: 800 });
   const B = await page('B', b.token, { width: 375, height: 740 });
 
+  if (process.env.VOICE_DEBUG) for (const [n, P] of [['A', A], ['B', B]])
+    P.on('console', (m) => m.text().includes('MOSHTRACE') && console.log(`  ${n}>`, m.text().slice(0, 400).replace(/\n/g, ' | ')));
   step('both open the voice channel and join');
   await A.goto(`${BASE}/channels/${server.id}/${vc.id}`);
   await B.goto(`${BASE}/channels/${server.id}/${vc.id}`);
   for (const p of [A, B]) {
     await p.getByRole('button', { name: 'Join voice' }).click();
+  }
+  if (process.env.VOICE_DEBUG) {
+    for (let i = 0; i < 12; i++) {
+      await A.waitForTimeout(1000);
+      console.log(i, await B.evaluate(async () => window.__pcs.map((pc) => pc.connectionState + '/' + pc.iceConnectionState + '/' + pc.iceGatheringState).join(' ')));
+    }
+    for (const P of [A, B]) console.log(await P.evaluate(async () => {
+      const pc = window.__pcs[window.__pcs.length - 1];
+      const st = [];
+      (await pc.getStats()).forEach((s) => { if (s.type.includes('candidate')) st.push(JSON.stringify([s.type, s.candidateType, s.protocol, s.address, s.port, s.tcpType, s.state])); });
+      return [pc.connectionState, pc.iceConnectionState, ...(pc.remoteDescription?.sdp.split('\n').filter((l) => l.includes('candidate') || l.startsWith('a=ice')) ?? []), ...st].join('\n');
+    }));
   }
   await A.waitForSelector('text=RTC connected', { timeout: 20000 });
   await B.locator('.side').evaluate(() => 0).catch(() => {});
@@ -139,16 +155,19 @@ async function waitFor(fn, what, ms = 20000) {
     const pc = [...window.__pcs].reverse().find((x) => x.connectionState === 'connected');
     const st = [...(await pc.getStats()).values()];
     const pair = st.find((s) => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
-    return st.find((s) => s.id === pair?.localCandidateId)?.candidateType;
+    const c = st.find((s) => s.id === pair?.localCandidateId);
+    return c && `${c.candidateType}/${c.protocol}`;
   });
   console.log('  route:', route);
-  if (process.env.FORCE_RELAY && route !== 'relay') throw new Error('expected a TURN relay route, got ' + route);
+  if (process.env.FORCE_RELAY && !route?.startsWith('relay')) throw new Error('expected a TURN relay route, got ' + route);
 
   step('mute: B stops hearing A');
   await A.getByRole('button', { name: 'Mute', exact: true }).first().click();
-  await waitFor(() => B.evaluate(() => document.querySelectorAll('.tile.speaking').length === 0), 'A speaking ring to clear on B', 8000);
+  // Only A's tile: B's own (fake) microphone keeps beeping on its side.
+  const aSpeaking = () => B.evaluate((id) => !!document.querySelector(`.tile.speaking[data-user="${id}"]`), a.user.id);
+  await waitFor(async () => !(await aSpeaking()), 'A speaking ring to clear on B', 8000);
   await A.getByRole('button', { name: 'Unmute' }).first().click();
-  await waitFor(() => B.evaluate(() => document.querySelectorAll('.tile.speaking').length > 0), 'A speaking ring back on B', 8000);
+  await waitFor(aSpeaking, 'A speaking ring back on B', 8000);
 
   if (process.env.SFU_RESTART_CMD) {
     step('media server restarts: both reconnect by themselves');

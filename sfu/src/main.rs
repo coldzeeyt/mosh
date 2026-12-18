@@ -1,6 +1,8 @@
-//! Mosh SFU: WebSocket signaling + a str0m media engine on one UDP port.
+//! Mosh SFU: WebSocket signaling + a str0m media engine on one UDP port
+//! (and optionally one ICE-TCP port, for hosts without UDP).
 
 mod engine;
+mod tcp;
 mod token;
 
 use std::collections::HashMap;
@@ -41,21 +43,49 @@ async fn main() -> anyhow::Result<()> {
         anyhow::bail!("SFU_SECRET must be set (at least 16 characters, same value as the API)");
     }
     let http_port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8081);
-    let udp_port: u16 = std::env::var("SFU_UDP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(50000);
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    // On Railway the TCP proxy is filled in automatically and there is no UDP.
+    let railway_tcp = env("RAILWAY_TCP_PROXY_DOMAIN").zip(env("RAILWAY_TCP_PROXY_PORT"));
+    let default_udp = if railway_tcp.is_some() { 0 } else { 50000 };
+    let udp_port: u16 = env("SFU_UDP_PORT").and_then(|p| p.parse().ok()).unwrap_or(default_udp);
     // Where the UDP socket binds (Fly.io needs "fly-global-services").
-    let bind_host = std::env::var("SFU_UDP_BIND").unwrap_or_else(|_| "0.0.0.0".into());
+    let bind_host = env("SFU_UDP_BIND").unwrap_or_else(|| "0.0.0.0".into());
     // The address browsers are told to send media to.
-    let public_ip: IpAddr = match std::env::var("SFU_PUBLIC_IP") {
-        Ok(ip) if !ip.is_empty() => ip.parse()?,
-        _ => detect_ip().unwrap_or(IpAddr::from([127, 0, 0, 1])),
+    let public_ip: IpAddr = match env("SFU_PUBLIC_IP") {
+        Some(ip) => ip.parse()?,
+        None => detect_ip().unwrap_or(IpAddr::from([127, 0, 0, 1])),
     };
-    let public = SocketAddr::new(public_ip, udp_port);
 
-    let socket = tokio::net::UdpSocket::bind((bind_host.as_str(), udp_port)).await?;
-    tracing::info!("media on udp {} (advertised as {public})", socket.local_addr()?);
+    let udp = if udp_port == 0 {
+        None
+    } else {
+        let socket = tokio::net::UdpSocket::bind((bind_host.as_str(), udp_port)).await?;
+        let public = SocketAddr::new(public_ip, udp_port);
+        tracing::info!("media on udp {} (advertised as {public})", socket.local_addr()?);
+        Some((socket, public))
+    };
+
+    // ICE-TCP: listen on SFU_TCP_PORT, advertise SFU_TCP_PUBLIC (host:port).
+    let tcp_port: Option<u16> =
+        env("SFU_TCP_PORT").or_else(|| env("RAILWAY_TCP_APPLICATION_PORT")).and_then(|p| p.parse().ok());
+    let (tcp_tx, tcp_rx) = unbounded_channel();
+    let mut tcp_public = None;
+    if let Some(port) = tcp_port {
+        let advertised = env("SFU_TCP_PUBLIC")
+            .or_else(|| railway_tcp.map(|(h, p)| format!("{h}:{p}")))
+            .unwrap_or_else(|| SocketAddr::new(public_ip, port).to_string());
+        let addr = resolve(&advertised).await?;
+        let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
+        tracing::info!("media on tcp {} (advertised as {addr}, from {advertised})", listener.local_addr()?);
+        tokio::spawn(tcp::serve(listener, tcp_tx));
+        tcp_public = Some(addr);
+    }
+    if udp.is_none() && tcp_public.is_none() {
+        anyhow::bail!("no media transport: set SFU_UDP_PORT and/or SFU_TCP_PORT");
+    }
 
     let (tx, rx) = unbounded_channel();
-    tokio::spawn(Engine::new(socket, public).run(rx));
+    tokio::spawn(Engine::new(udp, tcp_public).run(rx, tcp_rx));
 
     let app = App { secret: Arc::new(secret.into_bytes()), engine: tx };
     let router = Router::new()
@@ -69,6 +99,17 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("signaling on http {}", listener.local_addr()?);
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+/// Resolve "host:port" to one address, preferring IPv4 (what most clients can reach).
+async fn resolve(hostport: &str) -> anyhow::Result<SocketAddr> {
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host(hostport).await?.collect();
+    addrs
+        .iter()
+        .find(|a| a.is_ipv4())
+        .or(addrs.first())
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("could not resolve {hostport}"))
 }
 
 /// The machine's outbound IP, used when SFU_PUBLIC_IP is unset (good for LAN dev).
@@ -153,10 +194,15 @@ async fn session(app: App, mut ws: WebSocket) {
             msg = ws.recv() => {
                 let text = match msg {
                     Some(Ok(Message::Text(t))) => t,
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(e)) => {
+                        tracing::debug!(conn, "signaling read error: {e}");
+                        break;
+                    }
                     _ => continue,
                 };
                 let Ok(m) = serde_json::from_str::<In>(&text) else {
+                    tracing::debug!(conn, "unparseable signaling message");
                     let _ = ws.send(Message::Close(None)).await;
                     break;
                 };
@@ -192,6 +238,9 @@ async fn session(app: App, mut ws: WebSocket) {
             out = out_rx.recv() => {
                 let Some(out) = out else { break };
                 let close = matches!(out, Out::Close { .. });
+                if let Out::Close { reason } = &out {
+                    tracing::debug!(conn, %reason, "closing signaling");
+                }
                 let text = serde_json::to_string(&out).unwrap_or_default();
                 if ws.send(Message::Text(text.into())).await.is_err() || close {
                     break;

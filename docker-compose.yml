@@ -68,9 +68,11 @@ services:
       SFU_SECRET: local-sfu-secret-change-me
       # Empty: advertise the container's own address (reached through coturn).
       SFU_PUBLIC_IP: ${MOSH_PUBLIC_IP:-}
+      SFU_TCP_PORT: "50000"
     ports:
       - "8081:8081"
       - "50000:50000/udp"
+      - "50000:50000/tcp"
 
   coturn:
     image: coturn/coturn:4.6

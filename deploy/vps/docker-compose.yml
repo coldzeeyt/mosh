@@ -13,6 +13,8 @@ services:
       SFU_PUBLIC_IP: ${PUBLIC_IP:?set PUBLIC_IP}
       PORT: "8081"
       SFU_UDP_PORT: "50000"
+      # Same port over TCP, for networks that block UDP.
+      SFU_TCP_PORT: "50000"
 
   coturn:
     image: coturn/coturn:4.6

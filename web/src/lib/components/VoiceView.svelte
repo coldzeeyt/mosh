@@ -31,7 +31,7 @@
 				{#each people as vs (vs.user_id)}
 					{@const u = store.users[vs.user_id]}
 					{#if u}
-						<button class="tile" class:speaking={voice.isSpeaking(vs.user_id)} oncontextmenu={(e) => memberMenu(e, u, channel.server_id)} onclick={(e) => ui.openProfile(e, u.id, channel.server_id)}>
+						<button class="tile" data-user={vs.user_id} class:speaking={voice.isSpeaking(vs.user_id)} oncontextmenu={(e) => memberMenu(e, u, channel.server_id)} onclick={(e) => ui.openProfile(e, u.id, channel.server_id)}>
 							<Avatar id={u.id} name={u.display_name} src={u.avatar} size={80} speaking={voice.isSpeaking(vs.user_id)} />
 							<span class="tname">
 								{store.nameIn(channel.server_id, u)}
