@@ -35,8 +35,9 @@ cd web && npm install && npm run dev   # UI on :5173, proxies /api and /gateway 
 ## Railway (API, gateway, web, Postgres, files)
 
 1. **New project → Deploy from GitHub repo** and pick this repository. Railway
-   finds `railway.json` and builds the root `Dockerfile` (it builds the web
-   client and the Rust server into one image).
+   builds the root `Dockerfile` (the web client and the Rust server in one
+   image). Under Settings set the healthcheck path to `/api/health`.
+   (`deploy/railway.json` holds the same settings, if you prefer config as code.)
 2. **Add Postgres:** New → Database → PostgreSQL. On the Mosh service, add the
    variable `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`.
 3. **Add a bucket:** New → Bucket. Then on the Mosh service set:
@@ -60,6 +61,35 @@ cd web && npm install && npm run dev   # UI on :5173, proxies /api and /gateway 
    - `RUST_LOG=info`
 
 Health check: `GET /api/health`. Migrations run automatically on boot.
+
+### Voice on Railway too (no other host needed)
+
+Railway has no UDP, but it can expose one raw TCP port, and WebRTC can carry
+media over TCP. The media server speaks that (ICE-TCP), so it can run as a
+second Railway service. It works through strict firewalls too; the trade-off
+is that on a lossy connection TCP adds a little delay compared with UDP. For
+the lowest latency use the VPS setup below instead (or as well).
+
+1. In the project: **New → GitHub Repo**, same repository and branch, and name
+   the service `sfu`.
+2. On `sfu` → **Settings**: Dockerfile path `sfu/Dockerfile`, healthcheck path
+   `/health`, watch paths `sfu/**`, `Cargo.lock`, `Cargo.toml`.
+3. On `sfu` → **Variables**:
+   ```
+   SFU_SECRET=<long random string>
+   PORT=8081
+   SFU_TCP_PORT=50001
+   ```
+4. On `sfu` → **Settings → Networking**:
+   - **Generate Domain** on port 8081 (signaling).
+   - **TCP Proxy** on port 50001 (media). Railway fills in the public address
+     for the server by itself.
+5. On the **mosh** service → **Variables**:
+   ```
+   SFU_URL=wss://<the sfu domain from step 4>/ws
+   SFU_SECRET=${{sfu.SFU_SECRET}}
+   ```
+
 
 ## Voice: media server (SFU) and TURN
 
