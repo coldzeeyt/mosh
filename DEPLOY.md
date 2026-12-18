@@ -79,6 +79,7 @@ the lowest latency use the VPS setup below instead (or as well).
    SFU_SECRET=<long random string>
    PORT=8081
    SFU_TCP_PORT=50001
+   SFU_UDP_PORT=0
    ```
 4. On `sfu` → **Settings → Networking**:
    - **Generate Domain** on port 8081 (signaling).
