@@ -68,7 +68,10 @@ pub async fn open(State(st): State<AppState>, a: Auth, Json(b): Json<OpenDm>) ->
     }
     tx.commit().await?;
     let ch = models::dms_for(&st.db, a.user_id, Some(cid)).await?.pop().ok_or(ApiError::NotFound)?;
-    st.hub.dispatch(&Target::Users(all), "channel_create", &ch);
+    st.hub.dispatch(&Target::Users(all.clone()), "channel_create", &ch);
+    for u in &all {
+        crate::gateway::send_presences(&st, *u, &all);
+    }
     Ok(Json(ch))
 }
 
@@ -90,6 +93,10 @@ pub async fn add_recipient(State(st): State<AppState>, a: Auth, Path((cid, uid))
     let mut all = rec;
     all.push(uid);
     st.hub.dispatch(&Target::Users(vec![uid]), "channel_create", &ch);
+    crate::gateway::send_presences(&st, uid, &all);
+    for u in &all {
+        crate::gateway::send_presences(&st, *u, &[uid]);
+    }
     st.hub.dispatch(&Target::Users(all), "channel_update", &ch);
     Ok(Json(ch))
 }

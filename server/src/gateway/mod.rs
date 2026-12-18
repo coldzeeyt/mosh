@@ -146,6 +146,16 @@ async fn run(socket: WebSocket, st: AppState) {
     }
 }
 
+/// Tell `to` the current presence of each of `users` (after they start sharing a server or DM).
+pub fn send_presences(st: &AppState, to: Id, users: &[Id]) {
+    for u in users {
+        let status = st.hub.presence(*u);
+        if status != "offline" {
+            st.hub.dispatch(&Target::Users(vec![to]), "presence_update", &json!({ "user_id": u, "status": status }));
+        }
+    }
+}
+
 pub async fn broadcast_presence(st: &AppState, user_id: Id) {
     let status = st.hub.presence(user_id);
     if let Ok(users) = access::related_users(&st.db, user_id).await {

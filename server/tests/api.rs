@@ -50,6 +50,12 @@ async fn server_invite_and_realtime_messages() {
     app.post(&bob, &format!("/invites/{code}"), json!({})).await;
     let created = gb.expect("server_create").await;
     assert_eq!(created["id"], sid);
+    // The joiner learns who is already online.
+    let p = loop {
+        let p = gb.expect("presence_update").await;
+        if p["user_id"] == alice.id { break p; }
+    };
+    assert_eq!(p["status"], "online");
     let added = ga.expect("member_add").await;
     assert_eq!(added["user"]["id"], bob.id);
 

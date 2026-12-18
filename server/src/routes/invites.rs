@@ -108,6 +108,8 @@ pub async fn accept(State(st): State<AppState>, a: Auth, Path(code): Path<String
     let full = models::full_servers(&st.db, &[sid]).await?;
     let v = json!(full[0]);
     st.hub.dispatch(&Target::Users(vec![a.user_id]), "server_create", &v);
+    let member_ids: Vec<Id> = full[0].members.iter().map(|m| m.user.id).collect();
+    crate::gateway::send_presences(&st, a.user_id, &member_ids);
     crate::gateway::broadcast_presence(&st, a.user_id).await;
     Ok(Json(v))
 }

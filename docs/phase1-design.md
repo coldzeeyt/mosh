@@ -94,3 +94,7 @@ them. That keeps one code path for permission checks.
 | `user_update` | user object (display name, avatar) |
 
 Close codes: 4001 bad token, 4002 heartbeat timeout, 4008 rate limited.
+
+Note: `presence_update` from the client takes `{status?, afk?}`. `status` is the
+saved choice; `afk: true` is sent by the client after 5 minutes without input
+and makes you show as idle until you're active again.
