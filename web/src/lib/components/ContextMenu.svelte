@@ -43,6 +43,23 @@
 		{#each ui.menu.items as item, i (i)}
 			{#if item.separator}
 				<hr />
+			{:else if item.slider}
+				{@const sl = item.slider}
+				<label class="slider">
+					<span class="slider-top"><span>{item.label}</span><span class="pct">{sl.value}%</span></span>
+					<input
+						type="range"
+						min="0"
+						max={sl.max}
+						step="1"
+						value={sl.value}
+						oninput={(e) => {
+							const v = +e.currentTarget.value;
+							sl.value = v;
+							sl.oninput(v);
+						}}
+					/>
+				</label>
 			{:else}
 				<button
 					role="menuitem"
@@ -64,6 +81,24 @@
 {/if}
 
 <style>
+	.slider {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 6px 12px 8px;
+		font-size: 14px;
+	}
+	.slider-top {
+		display: flex;
+		justify-content: space-between;
+	}
+	.pct {
+		color: var(--text-3);
+		font-variant-numeric: tabular-nums;
+	}
+	.slider input {
+		width: 100%;
+	}
 	.menu {
 		position: fixed;
 		z-index: 200;

@@ -16,7 +16,9 @@ import {
 	type Role,
 	type SelfUser,
 	type Server,
-	type User
+	type User,
+	type VoiceState,
+	type Call
 } from './types';
 
 export interface MessageBucket {
@@ -42,6 +44,13 @@ class Store {
 	users = $state<Record<Id, User>>({});
 	messages = $state<Record<Id, MessageBucket>>({});
 	typing = $state<Record<Id, Record<Id, number>>>({});
+	/** Who is in which voice channel, by user id. */
+	voiceStates = $state<Record<Id, VoiceState>>({});
+	/** DM calls that exist, by channel id. */
+	calls = $state<Record<Id, Call>>({});
+	voiceEnabled = $state(false);
+	/** This gateway connection's id; voice sessions belong to one connection. */
+	sessionId = $state('');
 	/** The channel on screen (for unread/ack logic). */
 	viewing = $state<Id | null>(null);
 
@@ -91,6 +100,8 @@ class Store {
 		this.presences = {};
 		this.messages = {};
 		this.typing = {};
+		this.voiceStates = {};
+		this.calls = {};
 	}
 
 	connect() {
@@ -132,6 +143,12 @@ class Store {
 		for (const r of d.read_states as ReadState[]) this.readStates[r.channel_id] = r;
 		this.presences = {};
 		for (const p of d.presences) this.presences[p.user_id] = p.status;
+		this.voiceEnabled = !!d.voice_enabled;
+		this.sessionId = d.session_id ?? '';
+		this.voiceStates = {};
+		for (const v of (d.voice_states ?? []) as VoiceState[]) this.voiceStates[v.user_id] = v;
+		this.calls = {};
+		for (const c of (d.calls ?? []) as Call[]) this.calls[c.channel_id] = c;
 		// Anything that changed while we were away will be refetched.
 		this.messages = {};
 		this.typing = {};
@@ -154,6 +171,25 @@ class Store {
 	private addChannel(c: Channel) {
 		this.channels[c.id] = c;
 		for (const u of c.recipients ?? []) this.users[u.id] = u;
+	}
+
+	private on_voice_state_update(v: VoiceState & { channel_id: Id | null }) {
+		if (v.channel_id) this.voiceStates[v.user_id] = v as VoiceState;
+		else delete this.voiceStates[v.user_id];
+	}
+	private on_call_create(c: Call) {
+		this.calls[c.channel_id] = c;
+	}
+	private on_call_update(c: Call) {
+		this.calls[c.channel_id] = c;
+	}
+	private on_call_delete(d: { channel_id: Id }) {
+		delete this.calls[d.channel_id];
+	}
+
+	/** People in a voice channel or DM call, in join order. */
+	voiceIn(cid: Id): VoiceState[] {
+		return Object.values(this.voiceStates).filter((v) => v.channel_id === cid);
 	}
 
 	private on_server_create(s: FullServer) {

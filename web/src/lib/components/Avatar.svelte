@@ -9,8 +9,9 @@
 		src = null,
 		size = 36,
 		status = null,
-		square = false
-	}: { id: string; name: string; src?: string | null; size?: number; status?: Presence | null; square?: boolean } = $props();
+		square = false,
+		speaking = false
+	}: { id: string; name: string; src?: string | null; size?: number; status?: Presence | null; square?: boolean; speaking?: boolean } = $props();
 
 	let failed = $state(false);
 	let url = $derived(failed ? null : fileUrl(src));
@@ -20,7 +21,7 @@
 	});
 </script>
 
-<span class="avatar" class:square style:width="{size}px" style:height="{size}px" aria-hidden="true">
+<span class="avatar" class:square class:speaking style:width="{size}px" style:height="{size}px" aria-hidden="true">
 	{#if url}
 		<img src={url} alt="" width={size} height={size} onerror={() => (failed = true)} loading="lazy" />
 	{:else}
@@ -44,6 +45,12 @@
 		border-radius: 50%;
 		object-fit: cover;
 		display: block;
+	}
+	.speaking img,
+	.speaking .fallback {
+		box-shadow:
+			0 0 0 2px var(--avatar-ring, var(--bg)),
+			0 0 0 4px var(--speaking);
 	}
 	.square img,
 	.square .fallback {

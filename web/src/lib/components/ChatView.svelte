@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { Hash, Menu, Users, AtSign } from '@lucide/svelte';
+	import { Hash, Menu, Users, AtSign, Phone } from '@lucide/svelte';
+	import { voice } from '#lib/voice/engine.svelte.js';
+	import CallBar from './CallBar.svelte';
 	import { store } from '#lib/store.svelte.js';
 	import { ui } from '#lib/ui.svelte.js';
 	import { idCompare, KIND, type Channel, type Message } from '#lib/types.js';
@@ -204,6 +206,9 @@
 		<h1 class="title">{title}</h1>
 		{#if channel.topic}<span class="topic" title={channel.topic}>{channel.topic}</span>{/if}
 		<span class="spacer"></span>
+		{#if (channel.kind === KIND.DM || channel.kind === KIND.GROUP_DM) && voice.channelId !== channel.id}
+			<button class="icon-btn" aria-label="Start call" title="Start call" onclick={() => voice.join(channel.id)}><Phone size={19} /></button>
+		{/if}
 		{#if channel.kind !== KIND.DM}
 			<button
 				class="icon-btn"
@@ -218,6 +223,7 @@
 			>
 		{/if}
 	</header>
+	{#if channel.kind === KIND.DM || channel.kind === KIND.GROUP_DM}<CallBar {channel} />{/if}
 
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

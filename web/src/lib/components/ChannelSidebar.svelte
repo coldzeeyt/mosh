@@ -7,6 +7,8 @@
 	import { KIND, PERMS, type Channel } from '#lib/types.js';
 	import Avatar from './Avatar.svelte';
 	import UserPanel from './UserPanel.svelte';
+	import VoiceUser from './VoiceUser.svelte';
+	import { voice } from '#lib/voice/engine.svelte.js';
 
 	let { serverId, channelId }: { serverId: string; channelId: string | null } = $props();
 
@@ -33,10 +35,7 @@
 	let canManage = $derived(server ? store.can(server.id, PERMS.MANAGE_CHANNELS) : false);
 
 	function open(c: Channel) {
-		if (c.kind === KIND.VOICE) {
-			ui.toast('Voice channels open in the next update.');
-			return;
-		}
+		if (c.kind === KIND.VOICE && voice.channelId !== c.id) void voice.join(c.id);
 		ui.leftOpen = false;
 		goto(`/channels/${serverId}/${c.id}`);
 	}
@@ -163,7 +162,11 @@
 							{#if c.kind === KIND.VOICE}<Volume2 size={17} />{:else}<Hash size={17} />{/if}
 							<span class="cname">{c.name}</span>
 							{#if mentions > 0}<span class="count">{mentions}</span>{/if}
+							{#if c.kind === KIND.VOICE && c.user_limit > 0}<span class="lim">{store.voiceIn(c.id).length}/{c.user_limit}</span>{/if}
 						</button>
+					{/if}
+					{#if c.kind === KIND.VOICE}
+						{#each store.voiceIn(c.id) as vs (vs.user_id)}<VoiceUser {vs} />{/each}
 					{/if}
 				{/each}
 			{/each}
@@ -193,7 +196,8 @@
 					{/if}
 					<span class="dm-text">
 						<span class="cname">{store.dmName(c)}</span>
-						{#if c.kind === KIND.GROUP_DM}<span class="sub">{c.recipients?.length ?? 0} members</span>{/if}
+						{#if store.calls[c.id] || store.voiceIn(c.id).length}<span class="sub call">In a call</span>
+						{:else if c.kind === KIND.GROUP_DM}<span class="sub">{c.recipients?.length ?? 0} members</span>{/if}
 					</span>
 					{#if mentions > 0}<span class="count">{mentions}</span>{/if}
 				</button>
@@ -352,6 +356,15 @@
 		font-size: 13px;
 		color: var(--text-3);
 		font-weight: 400;
+	}
+	.sub.call {
+		color: var(--ok);
+		font-weight: 600;
+	}
+	.lim {
+		font-size: 13px;
+		color: var(--text-3);
+		font-variant-numeric: tabular-nums;
 	}
 	.group-ic {
 		width: 32px;

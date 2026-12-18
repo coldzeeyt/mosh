@@ -24,7 +24,25 @@ export interface Channel {
 	position: number;
 	owner_id: Id | null;
 	last_message_id: Id | null;
+	bitrate: number;
+	user_limit: number;
 	recipients?: User[];
+}
+export interface VoiceState {
+	user_id: Id;
+	channel_id: Id;
+	server_id: Id | null;
+	session_id: string;
+	self_mute: boolean;
+	self_deaf: boolean;
+	/** Muted by a moderator. */
+	mute: boolean;
+	self_video: boolean;
+	self_stream: boolean;
+}
+export interface Call {
+	channel_id: Id;
+	ringing: Id[];
 }
 export interface Role {
 	id: Id;

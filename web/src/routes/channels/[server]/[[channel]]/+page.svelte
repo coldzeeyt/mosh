@@ -14,6 +14,9 @@
 	import ContextMenu from '#lib/components/ContextMenu.svelte';
 	import ProfilePopover from '#lib/components/ProfilePopover.svelte';
 	import Dialogs from '#lib/components/Dialogs.svelte';
+	import VoiceView from '#lib/components/VoiceView.svelte';
+	import IncomingCall from '#lib/components/IncomingCall.svelte';
+	import { voice } from '#lib/voice/engine.svelte.js';
 
 	let serverId = $derived(page.params.server ?? '@me');
 	let channelId = $derived(page.params.channel ?? null);
@@ -22,6 +25,7 @@
 
 	onMount(() => {
 		if (!getToken()) goto('/login', { replaceState: true });
+		voice.start();
 	});
 
 	// Logged out elsewhere (bad token).
@@ -54,12 +58,12 @@
 	});
 
 	$effect(() => {
-		const base = channel ? (channel.kind === KIND.TEXT ? `#${channel.name}` : store.dmName(channel)) : server ? server.name : 'Direct messages';
+		const base = channel ? (channel.kind === KIND.TEXT ? `#${channel.name}` : channel.kind === KIND.VOICE ? channel.name : store.dmName(channel)) : server ? server.name : 'Direct messages';
 		const unread = Object.values(store.readStates).reduce((n, r) => n + r.mention_count, 0);
 		document.title = `${unread ? `(${unread}) ` : ''}${base}${server && channel ? ` · ${server.name}` : ''} · Mosh`;
 	});
 
-	let hasMembers = $derived(!!channel && channel.kind !== KIND.DM);
+	let hasMembers = $derived(!!channel && channel.kind !== KIND.DM && channel.kind !== KIND.VOICE);
 
 	// Swipe to open drawers on touch screens.
 	let sx = 0,
@@ -101,7 +105,11 @@
 
 		{#if channel}
 			{#key channel.id}
-				<ChatView {channel} />
+				{#if channel.kind === KIND.VOICE}
+					<VoiceView {channel} />
+				{:else}
+					<ChatView {channel} />
+				{/if}
 			{/key}
 		{:else}
 			<section class="empty">
@@ -130,6 +138,7 @@
 <ContextMenu />
 <ProfilePopover />
 <Dialogs />
+<IncomingCall />
 
 <div class="toasts" aria-live="polite">
 	{#each ui.toasts as t (t.id)}

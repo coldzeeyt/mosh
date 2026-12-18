@@ -88,6 +88,8 @@
 	let chTopic = $state('');
 	let chKind = $state<number>(KIND.TEXT);
 	let chParent = $state<string>('');
+	let chBitrate = $state(64);
+	let chLimit = $state(0);
 	$effect(() => {
 		const d = ui.dialog;
 		if (d?.kind === 'channel') {
@@ -96,6 +98,8 @@
 			chTopic = c?.topic ?? '';
 			chKind = c?.kind ?? d.type ?? KIND.TEXT;
 			chParent = c?.parent_id ?? d.parentId ?? '';
+			chBitrate = Math.round((c?.bitrate ?? 64000) / 1000);
+			chLimit = c?.user_limit ?? 0;
 		}
 		if (d?.kind === 'add-server') {
 			newName = store.me ? `${store.me.display_name}'s server` : '';
@@ -265,7 +269,11 @@
 			onsubmit={(e) => {
 				e.preventDefault();
 				run(async () => {
-					const body = { name: chName, topic: chTopic, kind: chKind, parent_id: isCat ? null : chParent || null };
+					const body: Record<string, unknown> = { name: chName, topic: chTopic, kind: chKind, parent_id: isCat ? null : chParent || null };
+					if (chKind === KIND.VOICE) {
+						body.bitrate = chBitrate * 1000;
+						body.user_limit = chLimit;
+					}
 					if (editing) {
 						await api('PATCH', `/channels/${editing.id}`, body);
 						ui.close();
@@ -292,6 +300,16 @@
 				<div class="field">
 					<label for="cht">Topic</label>
 					<input id="cht" type="text" bind:value={chTopic} maxlength="1024" />
+				</div>
+			{/if}
+			{#if chKind === KIND.VOICE}
+				<div class="field">
+					<label for="chb">Audio quality: {chBitrate} kbps</label>
+					<input id="chb" type="range" min="8" max="128" step="8" bind:value={chBitrate} />
+				</div>
+				<div class="field">
+					<label for="chl">User limit: {chLimit === 0 ? 'No limit' : chLimit}</label>
+					<input id="chl" type="range" min="0" max="99" step="1" bind:value={chLimit} />
 				</div>
 			{/if}
 			{#if !isCat && cats.length}

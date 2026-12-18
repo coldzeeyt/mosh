@@ -10,6 +10,8 @@ export interface MenuItem {
 	checked?: boolean;
 	action?: () => void;
 	separator?: boolean;
+	/** Render a 0..max slider instead of a button (per-user volume). */
+	slider?: { value: number; max: number; oninput: (v: number) => void };
 }
 
 export type Dialog =

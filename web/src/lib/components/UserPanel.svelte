@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { Settings } from '@lucide/svelte';
+	import { Settings, Mic, MicOff, Headphones, HeadphoneOff } from '@lucide/svelte';
+	import { voice } from '#lib/voice/engine.svelte.js';
+	import VoicePanel from './VoicePanel.svelte';
 	import { store } from '#lib/store.svelte.js';
 	import { ui } from '#lib/ui.svelte.js';
 	import Avatar from './Avatar.svelte';
@@ -24,6 +26,7 @@
 	);
 </script>
 
+<VoicePanel />
 {#if store.me}
 	<div class="panel">
 		<button class="who" onclick={statusMenu} aria-label="Set status" title="Set status">
@@ -32,6 +35,26 @@
 				<span class="dn">{store.me.display_name}</span>
 				<span class="sub" class:warn={!!connLabel}>{connLabel ?? "@" + store.me.username}</span>
 			</span>
+		</button>
+		<button
+			class="icon-btn"
+			class:off={voice.selfMute || voice.serverMuted}
+			aria-label={voice.selfMute ? 'Unmute' : 'Mute'}
+			title={voice.serverMuted ? 'Muted by a moderator' : voice.selfMute ? 'Unmute' : 'Mute'}
+			aria-pressed={voice.selfMute}
+			onclick={() => voice.toggleMute()}
+		>
+			{#if voice.selfMute || voice.serverMuted}<MicOff size={18} />{:else}<Mic size={18} />{/if}
+		</button>
+		<button
+			class="icon-btn"
+			class:off={voice.selfDeaf}
+			aria-label={voice.selfDeaf ? 'Undeafen' : 'Deafen'}
+			title={voice.selfDeaf ? 'Undeafen' : 'Deafen'}
+			aria-pressed={voice.selfDeaf}
+			onclick={() => voice.toggleDeaf()}
+		>
+			{#if voice.selfDeaf}<HeadphoneOff size={18} />{:else}<Headphones size={18} />{/if}
 		</button>
 		<button class="icon-btn" aria-label="User settings" title="User settings" onclick={() => ui.open({ kind: 'user-settings' })}>
 			<Settings size={18} />
@@ -82,6 +105,9 @@
 		font-size: 13px;
 		color: var(--text-3);
 		white-space: nowrap;
+	}
+	.off {
+		color: var(--danger);
 	}
 	.sub.warn {
 		color: var(--idle);

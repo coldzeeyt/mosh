@@ -5,6 +5,8 @@
 	import type { SelfUser } from '#lib/types.js';
 	import SettingsShell from './SettingsShell.svelte';
 	import Avatar from './Avatar.svelte';
+	import VoiceSettings from './VoiceSettings.svelte';
+	import { voice } from '#lib/voice/engine.svelte.js';
 
 	let tab = $state((ui.dialog?.kind === 'user-settings' && ui.dialog.tab) || 'profile');
 	let displayName = $state(store.me?.display_name ?? '');
@@ -54,6 +56,7 @@
 	title="User settings"
 	tabs={[
 		{ id: 'profile', label: 'Profile' },
+		{ id: 'voice', label: 'Voice' },
 		{ id: 'appearance', label: 'Appearance' },
 		{ id: 'logout', label: 'Log out', danger: true }
 	]}
@@ -90,6 +93,8 @@
 			{#if err}<p class="error">{err}</p>{/if}
 			<button class="btn primary" disabled={saving || !displayName.trim() || displayName === store.me.display_name}>Save</button>
 		</form>
+	{:else if tab === 'voice'}
+		<VoiceSettings />
 	{:else if tab === 'appearance'}
 		<h2>Appearance</h2>
 		<div class="themes" role="radiogroup" aria-label="Theme">
@@ -119,6 +124,7 @@
 			class="btn danger solid"
 			onclick={async () => {
 				ui.close();
+				voice.leave();
 				await store.logout();
 				location.href = '/login';
 			}}>Log out</button

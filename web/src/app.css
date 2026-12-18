@@ -20,6 +20,7 @@
 	--mention-border: #e0a100;
 	--danger: #b42318;
 	--ok: #2e7d32;
+	--speaking: var(--ok);
 	--idle: #c98a00;
 	--dnd: #c62828;
 	--offline: #8a8a8a;
@@ -74,6 +75,7 @@
 	--mention-border: #d4a017;
 	--danger: #ff6b5e;
 	--ok: #5cbf60;
+	--speaking: var(--ok);
 	--code-bg: #141414;
 	--shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 	color-scheme: dark;
