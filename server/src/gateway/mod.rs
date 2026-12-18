@@ -27,6 +27,9 @@ enum ClientFrame {
     Heartbeat {},
     PresenceUpdate { status: Option<String>, afk: Option<bool> },
     TypingStart { channel_id: Id },
+    VoiceStateUpdate(crate::voice::Update),
+    CallDecline { channel_id: Id },
+    CallRing { channel_id: Id },
 }
 
 pub async fn upgrade(ws: WebSocketUpgrade, State(st): State<AppState>) -> Response {
@@ -76,6 +79,7 @@ async fn run(socket: WebSocket, st: AppState) {
     let mut ready_v = ready.0;
     // Presences are read after registering so our own entry is correct.
     fill_presences(&st, &mut ready_v);
+    fill_voice(&st, &mut ready_v, conn_id);
     if sink.send(WsMessage::Text(frame("ready", &ready_v))).await.is_err() {
         st.hub.unregister(conn_id);
         return;
@@ -126,6 +130,17 @@ async fn run(socket: WebSocket, st: AppState) {
                             }
                         }
                     }
+                    Ok(ClientFrame::VoiceStateUpdate(u)) => {
+                        if let Err(message) = crate::voice::update(&st, conn_id, user_id, u).await {
+                            st.hub.send_conn(conn_id, "voice_error", &json!({ "message": message }));
+                        }
+                    }
+                    Ok(ClientFrame::CallDecline { channel_id }) => crate::voice::decline(&st, user_id, channel_id).await,
+                    Ok(ClientFrame::CallRing { channel_id }) => {
+                        if let Err(message) = crate::voice::ring(&st, user_id, channel_id).await {
+                            st.hub.send_conn(conn_id, "voice_error", &json!({ "message": message }));
+                        }
+                    }
                     Ok(ClientFrame::Identify { .. }) => {}
                     Err(_) => { let _ = sink.send(close(4000, "Bad frame")).await; break }
                 }
@@ -141,9 +156,22 @@ async fn run(socket: WebSocket, st: AppState) {
 
     let before = st.hub.presence(user_id);
     st.hub.unregister(conn_id);
+    crate::voice::conn_closed(&st, conn_id);
     if st.hub.presence(user_id) != before {
         broadcast_presence(&st, user_id).await;
     }
+}
+
+fn fill_voice(st: &AppState, v: &mut serde_json::Value, conn_id: u64) {
+    let ids = |k: &str| -> Vec<Id> {
+        v[k].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str()?.parse().ok()).collect()
+    };
+    let (servers, dms) = (ids("servers"), ids("dms"));
+    let (states, calls) = st.voice.snapshot(&servers, &dms);
+    v["session_id"] = json!(conn_id.to_string());
+    v["voice_enabled"] = json!(st.cfg.voice.enabled());
+    v["voice_states"] = json!(states);
+    v["calls"] = json!(calls);
 }
 
 /// Tell `to` the current presence of each of `users` (after they start sharing a server or DM).

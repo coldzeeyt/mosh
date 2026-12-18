@@ -14,4 +14,5 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub http: reqwest::Client,
     pub limiter: Arc<RateLimiter>,
+    pub voice: Arc<crate::voice::Voice>,
 }

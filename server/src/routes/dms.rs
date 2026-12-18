@@ -107,6 +107,7 @@ pub async fn leave(State(st): State<AppState>, a: Auth, Path(cid): Path<Id>) -> 
     if c.kind != KIND_GROUP_DM || !rec.contains(&a.user_id) {
         return Err(bad("Only group DMs can be left"));
     }
+    crate::voice::leave_where(&st, |v| v.user_id == a.user_id && v.channel_id == cid).await;
     sqlx::query("DELETE FROM channel_recipients WHERE channel_id = $1 AND user_id = $2").bind(cid).bind(a.user_id).execute(&st.db).await?;
     st.hub.dispatch(&Target::Users(vec![a.user_id]), "channel_delete", &json!({ "id": cid, "server_id": null }));
     let rest: Vec<Id> = rec.into_iter().filter(|u| *u != a.user_id).collect();

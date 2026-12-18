@@ -99,6 +99,7 @@ pub async fn delete(State(st): State<AppState>, a: Auth, Path(sid): Path<Id>) ->
     // Tell everyone before the membership rows go away.
     let d = json!({ "id": sid });
     st.hub.dispatch(&Target::Server(sid), "server_delete", &d);
+    crate::voice::leave_where(&st, |v| v.server_id == Some(sid)).await;
     let members: Vec<(Id,)> = sqlx::query_as("SELECT user_id FROM server_members WHERE server_id = $1").bind(sid).fetch_all(&st.db).await?;
     sqlx::query("DELETE FROM servers WHERE id = $1").bind(sid).execute(&st.db).await?;
     for (u,) in members {
@@ -118,6 +119,7 @@ pub async fn remove_member(st: &AppState, sid: Id, uid: Id) -> ApiResult<()> {
         .bind(sid)
         .execute(&st.db)
         .await?;
+    crate::voice::leave_where(st, |v| v.user_id == uid && v.server_id == Some(sid)).await;
     let d = json!({ "server_id": sid, "user_id": uid });
     st.hub.dispatch(&Target::Server(sid), "member_remove", &d);
     st.hub.unsubscribe(uid, sid);
@@ -401,6 +403,22 @@ pub struct ChannelBody {
     #[serde(default, deserialize_with = "double_opt")]
     parent_id: Option<Option<Id>>,
     position: Option<i32>,
+    bitrate: Option<i32>,
+    user_limit: Option<i32>,
+}
+
+fn check_bitrate(b: i32) -> ApiResult<i32> {
+    if !(8_000..=128_000).contains(&b) {
+        return Err(bad("Bitrate must be between 8 and 128 kbps"));
+    }
+    Ok(b)
+}
+
+fn check_limit(l: i32) -> ApiResult<i32> {
+    if !(0..=99).contains(&l) {
+        return Err(bad("User limit must be between 0 and 99"));
+    }
+    Ok(l)
 }
 
 fn channel_name(kind: i16, n: &str) -> ApiResult<String> {
@@ -442,7 +460,7 @@ pub async fn create_channel(State(st): State<AppState>, a: Auth, Path(sid): Path
         .fetch_one(&st.db)
         .await?;
     let c: Channel = sqlx::query_as(&format!(
-        "INSERT INTO channels (id, server_id, kind, name, topic, parent_id, position) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING {}",
+        "INSERT INTO channels (id, server_id, kind, name, topic, parent_id, position, bitrate, user_limit) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING {}",
         models::CHANNEL_COLS
     ))
     .bind(id::next())
@@ -452,6 +470,8 @@ pub async fn create_channel(State(st): State<AppState>, a: Auth, Path(sid): Path
     .bind(b.topic.unwrap_or_default().chars().take(1024).collect::<String>())
     .bind(parent)
     .bind(b.position.unwrap_or(pos.0.map(|p| p + 1).unwrap_or(0)))
+    .bind(check_bitrate(b.bitrate.unwrap_or(64_000))?)
+    .bind(check_limit(b.user_limit.unwrap_or(0))?)
     .fetch_one(&st.db)
     .await?;
     st.hub.dispatch(&Target::Server(sid), "channel_create", &c);
@@ -483,6 +503,12 @@ pub async fn patch_channel(State(st): State<AppState>, a: Auth, Path(cid): Path<
             if let Some(p) = b.position {
                 sqlx::query("UPDATE channels SET position = $1 WHERE id = $2").bind(p).bind(cid).execute(&st.db).await?;
             }
+            if let Some(v) = b.bitrate {
+                sqlx::query("UPDATE channels SET bitrate = $1 WHERE id = $2").bind(check_bitrate(v)?).bind(cid).execute(&st.db).await?;
+            }
+            if let Some(v) = b.user_limit {
+                sqlx::query("UPDATE channels SET user_limit = $1 WHERE id = $2").bind(check_limit(v)?).bind(cid).execute(&st.db).await?;
+            }
             let c = models::channel(&st.db, cid).await?;
             st.hub.dispatch(&Target::Server(sid), "channel_update", &c);
             Ok(Json(c))
@@ -507,6 +533,7 @@ pub async fn delete_channel(State(st): State<AppState>, a: Auth, Path(cid): Path
     let c = models::channel(&st.db, cid).await?;
     let sid = c.server_id.ok_or_else(|| bad("Leave a DM instead of deleting it"))?;
     require(&st.db, sid, a.user_id, perms::MANAGE_CHANNELS).await?;
+    crate::voice::leave_where(&st, |v| v.channel_id == cid).await;
     sqlx::query("DELETE FROM channels WHERE id = $1").bind(cid).execute(&st.db).await?;
     st.hub.dispatch(&Target::Server(sid), "channel_delete", &json!({ "id": cid, "server_id": sid }));
     if c.kind == KIND_CATEGORY {
@@ -515,5 +542,26 @@ pub async fn delete_channel(State(st): State<AppState>, a: Auth, Path(cid): Path
             st.hub.dispatch(&Target::Server(sid), "channel_update", &ch);
         }
     }
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct VoiceModBody {
+    mute: bool,
+}
+
+/// Server-mute a member who is in voice.
+pub async fn voice_mute(State(st): State<AppState>, a: Auth, Path((sid, uid)): Path<(Id, Id)>, Json(b): Json<VoiceModBody>) -> ApiResult<Json<Value>> {
+    outranks(&st, sid, a.user_id, uid, perms::MUTE_MEMBERS).await?;
+    if !crate::voice::set_server_mute(&st, sid, uid, b.mute).await {
+        return Err(bad("They aren't in a voice channel"));
+    }
+    Ok(Json(json!({})))
+}
+
+/// Disconnect a member from voice.
+pub async fn voice_disconnect(State(st): State<AppState>, a: Auth, Path((sid, uid)): Path<(Id, Id)>) -> ApiResult<Json<Value>> {
+    outranks(&st, sid, a.user_id, uid, perms::MUTE_MEMBERS).await?;
+    crate::voice::leave_where(&st, |v| v.user_id == uid && v.server_id == Some(sid)).await;
     Ok(Json(json!({})))
 }

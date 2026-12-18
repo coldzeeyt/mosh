@@ -30,6 +30,7 @@ pub fn api(max_upload: usize) -> Router<AppState> {
         .route("/servers/{sid}/members", get(servers::members))
         .route("/servers/{sid}/members/@me", delete(servers::leave))
         .route("/servers/{sid}/members/{uid}", patch(servers::patch_member).delete(servers::kick))
+        .route("/servers/{sid}/members/{uid}/voice", patch(servers::voice_mute).delete(servers::voice_disconnect))
         .route("/servers/{sid}/bans", get(servers::bans))
         .route("/servers/{sid}/bans/{uid}", put(servers::ban).delete(servers::unban))
         .route("/servers/{sid}/roles", post(servers::create_role))

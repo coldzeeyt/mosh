@@ -39,6 +39,14 @@ pub async fn spawn_with(rate_limit_scale: f64) -> TestApp {
         allow_private_previews: true,
         session_days: 1,
         rate_limit_scale,
+        voice: mosh_server::config::VoiceConfig {
+            sfu_url: Some("ws://127.0.0.1:9/ws".into()),
+            sfu_admin_url: Some("http://127.0.0.1:9".into()),
+            sfu_secret: Some("test-sfu-secret-0123456789".into()),
+            stun_urls: vec![],
+            turn_urls: vec!["turn:turn.test:3478".into()],
+            turn_secret: Some("turn-secret".into()),
+        },
     };
     let st = mosh_server::build_state(cfg).await.expect("state");
     let app = mosh_server::app(st);

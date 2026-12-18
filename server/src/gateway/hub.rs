@@ -124,6 +124,14 @@ impl Hub {
         self.inner.read().unwrap().by_user.len()
     }
 
+    /// Send to one connection only.
+    pub fn send_conn<T: Serialize>(&self, conn: u64, op: &str, d: &T) {
+        let g = self.inner.read().unwrap();
+        if let Some(c) = g.conns.get(&conn) {
+            let _ = c.tx.try_send(frame(op, d));
+        }
+    }
+
     pub fn dispatch<T: Serialize>(&self, target: &Target, op: &str, d: &T) {
         self.send(target, frame(op, d), None);
     }

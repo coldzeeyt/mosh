@@ -156,12 +156,14 @@ pub struct Channel {
     pub position: i32,
     pub owner_id: Option<Id>,
     pub last_message_id: Option<Id>,
+    pub bitrate: i32,
+    pub user_limit: i32,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recipients: Option<Vec<User>>,
 }
 
-pub const CHANNEL_COLS: &str = "id, server_id, kind, name, topic, parent_id, position, owner_id, last_message_id";
+pub const CHANNEL_COLS: &str = "id, server_id, kind, name, topic, parent_id, position, owner_id, last_message_id, bitrate, user_limit";
 
 pub async fn channel(db: impl PgExecutor<'_>, id: Id) -> ApiResult<Channel> {
     Ok(sqlx::query_as(&format!("SELECT {CHANNEL_COLS} FROM channels WHERE id = $1")).bind(id).fetch_one(db).await?)

@@ -11,6 +11,7 @@ pub mod ratelimit;
 pub mod routes;
 pub mod state;
 pub mod storage;
+pub mod voice;
 
 use axum::http::{header, HeaderValue, Method};
 use axum::routing::get;
@@ -32,6 +33,7 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
         hub: Arc::new(gateway::hub::Hub::default()),
         store,
         http: reqwest::Client::new(),
+        voice: Arc::new(voice::Voice::default()),
         limiter: Arc::new(ratelimit::RateLimiter::new(cfg.rate_limit_scale)),
         cfg: Arc::new(cfg),
     })

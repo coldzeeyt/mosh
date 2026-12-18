@@ -14,6 +14,46 @@ pub struct Config {
     pub allow_private_previews: bool,
     pub session_days: i64,
     pub rate_limit_scale: f64,
+    pub voice: VoiceConfig,
+}
+
+/// Where clients send media. Voice is off when `sfu_url` or `sfu_secret` is missing.
+#[derive(Clone, Debug, Default)]
+pub struct VoiceConfig {
+    /// Public WebSocket URL of the SFU, e.g. wss://sfu.example.com/ws
+    pub sfu_url: Option<String>,
+    /// Base URL the API uses for SFU admin calls (defaults from sfu_url).
+    pub sfu_admin_url: Option<String>,
+    pub sfu_secret: Option<String>,
+    /// stun:/turn:/turns: URLs handed to clients.
+    pub stun_urls: Vec<String>,
+    pub turn_urls: Vec<String>,
+    /// coturn static-auth-secret, for time-limited TURN credentials.
+    pub turn_secret: Option<String>,
+}
+
+impl VoiceConfig {
+    pub fn from_env() -> Self {
+        let list = |k: &str| var(k).map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+        let sfu_url = var("SFU_URL");
+        let sfu_admin_url = var("SFU_ADMIN_URL").or_else(|| {
+            sfu_url.as_ref().map(|u| {
+                let u = u.replacen("wss://", "https://", 1).replacen("ws://", "http://", 1);
+                u.trim_end_matches('/').trim_end_matches("/ws").to_string()
+            })
+        });
+        VoiceConfig {
+            sfu_url,
+            sfu_admin_url,
+            sfu_secret: var("SFU_SECRET"),
+            stun_urls: list("STUN_URLS"),
+            turn_urls: list("TURN_URLS"),
+            turn_secret: var("TURN_SECRET"),
+        }
+    }
+    pub fn enabled(&self) -> bool {
+        self.sfu_url.is_some() && self.sfu_secret.is_some()
+    }
 }
 
 fn var(k: &str) -> Option<String> {
@@ -39,6 +79,7 @@ impl Config {
             allow_private_previews: var("ALLOW_PRIVATE_PREVIEWS").as_deref() == Some("1"),
             session_days: var("SESSION_DAYS").and_then(|v| v.parse().ok()).unwrap_or(30),
             rate_limit_scale: var("RATE_LIMIT_SCALE").and_then(|v| v.parse().ok()).unwrap_or(1.0),
+            voice: VoiceConfig::from_env(),
         })
     }
 }
